@@ -27,10 +27,23 @@ async def disable_static_cache(request: Request, call_next):
         response.headers["Pragma"] = "no-cache"
     return response
 
-DATA_DIR = "/data" if (os.path.exists("/data") and os.access("/data", os.W_OK)) else "./data"
+def _resolve_data_dir():
+    for path in ("/data", os.path.join(os.getcwd(), "data"), "./data", "/tmp/geriyay-data"):
+        try:
+            os.makedirs(path, exist_ok=True)
+            probe = os.path.join(path, ".write_probe")
+            with open(probe, "w", encoding="utf-8") as probe_file:
+                probe_file.write("ok")
+            os.remove(probe)
+            return path
+        except Exception:
+            continue
+    raise RuntimeError("Yazılabilir veri dizini bulunamadı.")
+
+
+DATA_DIR = _resolve_data_dir()
 DATA_PERSISTENT = DATA_DIR == "/data"
-os.makedirs(DATA_DIR, exist_ok=True)
-DB_FILE = f"{DATA_DIR}/research_database.sqlite"
+DB_FILE = os.path.join(DATA_DIR, "research_database.sqlite")
 
 # Şifre yalnızca Hugging Face Secret üzerinden okunur; kodda varsayılan şifre yoktur.
 RESEARCHER_PASSWORD = os.environ.get("RESEARCHER_PASSWORD", "").strip()

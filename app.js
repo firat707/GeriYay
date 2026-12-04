@@ -616,15 +616,6 @@ document.addEventListener('DOMContentLoaded', () => {
     bindAllEvents();
     initializeSessionRecovery();
     flushPendingQueue();
-    requestAnimationFrame(fitConsentToViewport);
-    if (document.fonts && document.fonts.ready) {
-        document.fonts.ready.then(() => fitConsentToViewport());
-    }
-    let consentFitTimer = null;
-    window.addEventListener('resize', () => {
-        clearTimeout(consentFitTimer);
-        consentFitTimer = setTimeout(fitConsentToViewport, 120);
-    });
 });
 
 function switchView(viewName) {
@@ -635,7 +626,6 @@ function switchView(viewName) {
 
     if (viewName === 'consent') {
         viewConsent.classList.remove('hidden');
-        requestAnimationFrame(fitConsentToViewport);
     } else if (viewName === 'study') {
         viewStudy.classList.remove('hidden');
         studyPartDisplay.textContent = participant.id;
@@ -648,31 +638,7 @@ function switchView(viewName) {
     }
 }
 
-function fitConsentToViewport() {
-    const view = document.getElementById('view-consent');
-    if (!view || view.classList.contains('hidden')) return;
-    const card = view.querySelector('.consent-paper-card:not(.hidden)');
-    if (!card) return;
 
-    view.style.zoom = '';
-    view.style.minHeight = '';
-    void view.offsetHeight;
-
-    const banner = document.getElementById('resume-banner');
-    const bannerVisible = banner && !banner.classList.contains('hidden');
-    const style = getComputedStyle(view);
-    const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-    const gap = parseFloat(style.rowGap || style.gap) || 0;
-    const naturalH = card.getBoundingClientRect().height
-        + (bannerVisible ? banner.getBoundingClientRect().height + gap : 0)
-        + padY;
-    const viewportH = document.documentElement.clientHeight || window.innerHeight;
-    if (!naturalH || naturalH <= viewportH) return;
-
-    const scale = Math.max(0.72, Math.min(1, (viewportH / naturalH) - 0.01));
-    view.style.zoom = String(scale);
-    view.style.minHeight = (100 / scale).toFixed(4) + 'vh';
-}
 
 function getConfidenceDescription(val) {
     if (val <= 3) return 'Düşük Güven';
@@ -812,7 +778,6 @@ function initializeSessionRecovery() {
     const scenIdx = scenarioOrder.indexOf(saved.scenarioKey);
     resumeBannerDetail.textContent = `Vaka ${scenIdx + 1}, Döngü ${(saved.epochIndex || 0) + 1}, Aşama ${saved.phase}.`;
     resumeBanner.classList.remove('hidden');
-    requestAnimationFrame(fitConsentToViewport);
 }
 
 function applyResume() {
@@ -843,7 +808,6 @@ function discardResume() {
     inputDepartment.value = participant.department;
     inputPriorExp.value = participant.experience;
     resumeBanner.classList.add('hidden');
-    requestAnimationFrame(fitConsentToViewport);
 }
 
 async function adminFetch(url, options = {}) {

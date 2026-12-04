@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lisansüstü Araştırma Metodolojisi • Geri Yayılımlı Öğrenme Deneyi</title>
+    <link rel="stylesheet" href="style.css?v=4.4">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+
+    <!-- ========================================================================= -->
+    <!-- VIEW 1: KATILIMCI GÖNÜLLÜ ONAM VE KAYIT EKRANI                            -->
+    <!-- ========================================================================= -->
+    <div id="view-consent" class="view-container">
+        <div id="resume-banner" class="resume-banner hidden">
+            <div>
+                <strong>Kayıtlı bir oturumunuz bulundu.</strong>
+                <span id="resume-banner-detail">Kaldığınız vaka ve döngüden devam edebilirsiniz.</span>
+            </div>
+            <div class="resume-banner-actions">
+                <button type="button" id="btn-resume-session" class="btn-academic-primary">Kaldığım Yerden Devam Et ➔</button>
+                <button type="button" id="btn-discard-session" class="btn-academic-secondary">Yeni Oturum Başlat</button>
+            </div>
+        </div>
+
+        <div class="consent-paper-card" id="consent-card-main">
+            <div class="consent-header">
+                <h1 class="consent-title">ARAŞTIRMA GÖNÜLLÜ KATILIM FORMU</h1>
+                <p class="consent-lead">Lisansüstü Araştırma Yöntemleri Eğitiminde Geri Yayılımlı Öğrenme Modeli: Senaryo Tabanlı Müdahale Araştırması</p>
+            </div>
+
+            <div class="consent-body">
+                <div class="consent-info-box">
+                    <p>Bu çalışma, <strong>Lisansüstü Araştırma Yöntemleri Eğitiminde Geri Yayılımlı Öğrenme Modeli: Senaryo Tabanlı Müdahale Araştırması</strong> başlıklı bir araştırma olup, Fırat’ın (2026) Geri Yayılımlı Öğrenme Modelinin lisansüstü araştırma yöntemleri eğitimindeki uygulanabilirliğini ve üç vaka döngüsü boyunca gözlenen öğrenme örüntülerini incelemeyi amaçlamaktadır. Doç. Dr. Hakan KILINÇ tarafından yürütülen bu çalışmada; katılımcıların metodolojik akıl yürütme puanlarının, yazdıkları kural güncellemelerinin ve güven kalibrasyonlarının döngüler boyunca değişimi değerlendirilecektir.</p>
+                    <ul>
+                        <li>Bu çalışmaya katılımınız tamamen gönüllülük esasına dayanmaktadır.</li>
+                        <li>Araştırma kapsamında, Hugging Face Spaces üzerinde sunulan <em>Geri Yayılımlı Öğrenme Laboratuvarı</em> web uygulaması aracılığıyla lisansüstü eğitim düzeyiniz, anabilim dalınız/programınız ve metodoloji/tez aşamanıza ilişkin demografik bilgiler ile vaka değerlendirmelerine yönelik açık uçlu, çoktan seçmeli ve Likert tipi sorulardan oluşan veriler toplanacaktır.</li>
+                        <li>İsminizi yazmanız veya kimliğinizi ortaya koyacak herhangi bir bilgi vermeniz gerekmemektedir; katılımcı kimlikleri gizli tutulacaktır.</li>
+                        <li>Elde edilen veriler yalnızca bilimsel amaçlar doğrultusunda kullanılacak, çalışmanın amacı dışında veya başka bir araştırmada değerlendirilmeyecek ve açık yazılı izniniz olmaksızın üçüncü kişilerle paylaşılmayacaktır.</li>
+                        <li>Talep etmeniz durumunda sizden toplanan verileri inceleme hakkınız saklıdır.</li>
+                        <li>Talep etmeniz durumunda araştırma sonuçlarına erişim hakkınız bulunmaktadır.</li>
+                        <li>Toplanan veriler güvenli arşivleme yöntemiyle korunacak, araştırmanın tamamlanmasının ardından 5 yıl süreyle saklanacak ve sonrasında imha edilecektir.</li>
+                        <li>Veri toplama sürecinde size rahatsızlık verebilecek herhangi bir soru ya da talep yer almayacaktır. Buna karşın herhangi bir aşamada rahatsızlık hissetmeniz halinde çalışmadan dilediğiniz anda ayrılabilirsiniz; ayrılmanız durumunda o ana kadar toplanan verileriniz araştırmadan çıkarılarak imha edilecektir.</li>
+                    </ul>
+                    <p class="consent-thanks">Gönüllü katılım formunu okuyup değerlendirmeye ayırdığınız zaman için teşekkür ederiz.<br>Çalışmaya dair sorularınızı Doç. Dr. Hakan Kılınç’a iletebilirsiniz.</p>
+                    <div class="consent-contact-block">
+                        <div><strong>Araştırmacı Adı:</strong> Doç. Dr. Hakan Kılınç</div>
+                        <div><strong>Adres:</strong> Lisansüstü Eğitim Enstitüsü, Bilişim Bloğu Kat:3</div>
+                        <div><strong>İş Tel:</strong> 02223350580</div>
+                        <div><strong>E-posta adresi:</strong> <a href="mailto:hakankilinc@anadolu.edu.tr">hakankilinc@anadolu.edu.tr</a></div>
+                    </div>
+                </div>
+
+                <form id="form-participant-consent" class="consent-form">
+                    <div class="form-grid-2col">
+                        <div class="field-group">
+                            <label for="input-part-id">Anonim Katılımcı Kodu:</label>
+                            <input type="text" id="input-part-id" placeholder="OGR-XXXXXX" required>
+                            <small>Otomatik üretilen anonim kodu kullanabilir veya hocanızın verdiği kodu yazabilirsiniz. Lütfen bu kodu not alınız.</small>
+                        </div>
+                        <div class="field-group">
+                            <label for="input-edu-level">Lisansüstü Düzeyiniz:</label>
+                            <select id="input-edu-level" required>
+                                <option value="Yuksek_Lisans">Yüksek Lisans (Tezli/Tezsiz)</option>
+                                <option value="Doktora" selected>Doktora (PhD)</option>
+                                <option value="Doktora_Sonrasi">Doktora Sonrası / Araştırmacı</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-grid-2col">
+                        <div class="field-group">
+                            <label for="input-department">Anabilim Dalı / Programınız:</label>
+                            <input type="text" id="input-department" value="Eğitim Bilimleri / Sosyal Bilimler" required>
+                        </div>
+                        <div class="field-group">
+                            <label for="input-prior-exp">Metodoloji ve Tez Aşamanız:</label>
+                            <select id="input-prior-exp" required>
+                                <option value="Ders">Ders / Seminer Aşamasında</option>
+                                <option value="Tez" selected>Tez Önerisi / Veri Toplama Aşamasında</option>
+                                <option value="Yayin">Makale / Tez Yazım Aşamasında</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="consent-agreement-box">
+                        <input type="checkbox" id="check-consent-agree" required>
+                        <label for="check-consent-agree">
+                            <strong>Bu çalışmaya tamamen kendi rızamla, istediğim takdirde çalışmadan ayrılabileceğimi bilerek verdiğim bilgilerin bilimsel amaçlarla kullanılmasını kabul ediyorum.</strong>
+                        </label>
+                    </div>
+
+                    <div class="consent-action-row">
+                        <button type="submit" class="btn-start-study">Onaylıyorum ve Deneye Başla ➔</button>
+                        <button type="button" id="btn-decline-consent" class="btn-decline-study">Onaylamıyorum (Sayfadan Çık)</button>
+                    </div>
+                </form>
+            </div>
+            
+        </div>
+
+        <div class="consent-paper-card hidden" id="consent-card-declined">
+            <div class="consent-header">
+                <h1 class="consent-title">KATILIM REDDEDİLDİ</h1>
+                <p class="consent-lead">Lisansüstü Araştırma Yöntemleri Eğitiminde Geri Yayılımlı Öğrenme Modeli Araştırması</p>
+            </div>
+            <div class="consent-info-box">
+                <p>Araştırmaya katılmamayı tercih ettiğiniz için hiçbir veriniz kaydedilmemiştir. İlginiz için teşekkür ederiz. Bu tarayıcı sekmesini kapatarak sayfadan ayrılabilirsiniz.</p>
+            </div>
+            <div class="consent-action-row">
+                <button type="button" id="btn-return-consent" class="btn-decline-study">← Gönüllü Katılım Formuna Geri Dön</button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- ========================================================================= -->
+    <!-- VIEW 2: KATILIMCI ÇALIŞMA ALANI (SADE, ODAKLANMIŞ, OKUNABİLİR)              -->
+    <!-- ========================================================================= -->
+    <div id="view-study" class="view-container hidden">
+        <!-- Top Bar -->
+        <header class="study-top-bar">
+            <div class="study-brand">
+                <span class="study-icon">🏛️</span>
+                <div>
+                    <h2 class="study-title">Geri Yayılımlı Öğrenme Laboratuvarı</h2>
+                    <span class="study-tagline">Lisansüstü Epistemik Akıl Yürütme ve Kök Yanılgı Teşhisi</span>
+                </div>
+            </div>
+
+            <div class="study-top-meta">
+                <div class="meta-pill">
+                    <span class="pill-label">Katılımcı:</span>
+                    <strong id="study-part-display">-</strong>
+                </div>
+                <div class="meta-pill">
+                    <span class="pill-label">Döngü İlerlemesi:</span>
+                    <strong id="global-epoch" class="highlight-epoch">Epoch 1 / 3</strong>
+                </div>
+            </div>
+        </header>
+
+        <!-- Focus Workspace -->
+        <div class="study-workspace">
+            <!-- Scenario Progress Ribbon (Sequential Lock) -->
+            <div class="scenario-ribbon">
+                <span class="ribbon-label">Araştırma Akışı:</span>
+                <div class="ribbon-buttons" id="scenario-progress-ribbon">
+                    <div class="ribbon-btn active" data-scenario="correlation">
+                        <span class="ribbon-status-icon">●</span> <strong>Vaka 1:</strong> Korelasyon vs Nedensellik
+                    </div>
+                    <div class="ribbon-btn locked-case" data-scenario="sampling">
+                        <span class="ribbon-status-icon">🔒</span> <strong>Vaka 2:</strong> Örneklem & Seçilim Yanlılığı
+                    </div>
+                    <div class="ribbon-btn locked-case" data-scenario="question_bias">
+                        <span class="ribbon-status-icon">🔒</span> <strong>Vaka 3:</strong> Yönlendirici Sorular & Geçerlilik
+                    </div>
+                    <div class="ribbon-btn locked-case" data-scenario="survivorship">
+                        <span class="ribbon-status-icon">🔒</span> <strong>Vaka 4:</strong> Sadece Başarılıları İnceleme
+                    </div>
+                </div>
+            </div>
+
+            <!-- 4-Phase Stepper Tracker -->
+            <div class="stepper-track">
+                <div class="stepper-step active" id="step-tab-1">
+                    <span class="step-circle">1</span>
+                    <span class="step-text">İleri Yayılım <small>(Tahmininiz)</small></span>
+                </div>
+                <div class="stepper-line"></div>
+                <div class="stepper-step" id="step-tab-2">
+                    <span class="step-circle">2</span>
+                    <span class="step-text">Metodolojik Kayıp <small>(Hakem İncelemesi)</small></span>
+                </div>
+                <div class="stepper-line"></div>
+                <div class="stepper-step" id="step-tab-3">
+                    <span class="step-circle">3</span>
+                    <span class="step-text">İnteraktif Geri Yayılım <small>(Kök Neden Teşhisi)</small></span>
+                </div>
+                <div class="stepper-line"></div>
+                <div class="stepper-step" id="step-tab-4">
+                    <span class="step-circle">4</span>
+                    <span class="step-text">Şema Kalibrasyonu</span>
+                </div>
+            </div>
+
+            <!-- STAGE CARD: Phase 1 (Forward Pass) -->
+            <div class="study-card" id="phase-1-card">
+                <div class="card-headline">
+                    <span class="phase-pill">FAZ 1: İLERİ YAYILIM</span>
+                    <h2>Araştırma Senaryosu ve İlk Metodolojik Kararınız</h2>
+                </div>
+
+                <div class="reading-passage" id="scenario-prompt-text">
+                    <!-- Dynamic -->
+                </div>
+
+                <div class="input-section">
+                    <label for="student-forward-input" class="bold-label">Bu Araştırma Çıkarımındaki Temel Hata Nedir ve Doğrusu Ne Olmalıdır?</label>
+                    <textarea id="student-forward-input" rows="4" placeholder="Kendi ifadelerinizle açıklayınız: Buradaki metodolojik eksiklik/hata nedir? Hangi alternatif açıklama veya kural göz ardı edilmiştir?" required></textarea>
+                </div>
+
+                <div class="confidence-box">
+                    <div class="confidence-title-row">
+                        <label for="confidence-range" class="bold-label">Bu Çözümünüzden Ne Kadar Eminsiniz? (Ön Güven Seviyeniz):</label>
+                        <span id="confidence-val-display" class="confidence-score-badge">1 / 10 (Düşük Güven)</span>
+                    </div>
+                    <p class="field-subtext">Hatanızı ve özgüven kalibrasyonunuzu (MCE) ölçebilmemiz için samimi güven düzeyinizi 1 ile 10 arasında seçiniz.</p>
+                    <input type="range" id="confidence-range" min="1" max="10" value="1" class="clean-slider">
+                </div>
+
+                <div class="stage-footer-actions">
+                    <button id="btn-forward-submit" class="btn-academic-primary">Yanıtımı Gönder ve Hakem Değerlendirmesini Gör ➔</button>
+                </div>
+            </div>
+
+            <!-- STAGE CARD: Phase 2 (Loss & Benchmark) -->
+            <div class="study-card hidden" id="phase-2-card">
+                <div class="card-headline">
+                    <span class="phase-pill pill-loss">FAZ 2: METODOLOJİK KAYIP HESAPLAMA (LOSS)</span>
+                    <h2>Hakem Değerlendirmesi ve Metodolojik Sapma</h2>
+                </div>
+
+                <div class="dual-reading-grid">
+                    <div class="reading-pane pane-user">
+                        <h3>🧑‍🔬 Sizin Yanıtınız</h3>
+                        <p id="loss-user-output">-</p>
+                    </div>
+                    <div class="reading-pane pane-benchmark">
+                        <h3>📜 Olması Gereken Bilimsel Standart</h3>
+                        <p id="loss-ground-truth">-</p>
+                    </div>
+                </div>
+
+                <!-- Metacognitive Calibration Error Display -->
+                <div class="mce-telemetry-banner">
+                    <div class="mce-col">
+                        <span>Ön Güven Seviyeniz:</span>
+                        <strong id="disp-pre-confidence">8 / 10</strong>
+                    </div>
+                    <div class="mce-col">
+                        <span>Metodolojik Kayıp (Loss):</span>
+                        <strong id="disp-actual-loss" class="text-loss">8.5 / 10</strong>
+                    </div>
+                    <div class="mce-col">
+                        <span>Metabilişsel Sapma (MCE):</span>
+                        <strong id="disp-mce-score" class="text-navy">6.5 (Aşırı Özgüven Sapması)</strong>
+                    </div>
+                </div>
+
+                <!-- Transparent Scientific Rubric Breakdown -->
+                <div class="rubric-scientific-box">
+                    <div class="rubric-header-flex">
+                        <h4>📐 Hakem Değerlendirme Rubriği Dağılımı</h4>
+                        <span id="rubric-total-acc" class="rubric-acc-pill">Doğruluk: %15</span>
+                    </div>
+                    <table class="clean-rubric-table">
+                        <thead>
+                            <tr>
+                                <th>Kriter</th>
+                                <th>Epistemik Değerlendirme Standardı</th>
+                                <th>Ağırlık</th>
+                                <th>Durum</th>
+                                <th>Puan</th>
+                            </tr>
+                        </thead>
+                        <tbody id="rubric-table-body">
+                            <!-- Injected by JS -->
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="stage-footer-actions">
+                    <button id="btn-loss-proceed" class="btn-academic-primary">⚡ İnteraktif Geri Yayılıma Başla (Kök Neden Teşhisi) ➔</button>
+                </div>
+            </div>
+
+            <!-- STAGE CARD: Phase 3 (INTERACTIVE Epistemic Backprop) -->
+            <div class="study-card hidden" id="phase-3-card">
+                <div class="card-headline">
+                    <span class="phase-pill pill-backprop">FAZ 3: GERİ YAYILIM</span>
+                    <h2>Kök Nedeni Geriye Doğru Teşhis Edin</h2>
+                </div>
+                <p class="passage-intro">Hatanın kaynağını bulmak için akıl yürütme zincirini sondan başa doğru inceliyoruz. Lütfen her katmandaki kritik soruyu yanıtlayarak hatanın kök nedenine ulaşınız:</p>
+
+                <!-- Interactive Step-by-Step Backprop Flow -->
+                <div class="interactive-backprop-box">
+                    <!-- Layer 3: Surface -->
+                    <div class="backprop-step-card" id="bp-step-3">
+                        <div class="bp-step-header">
+                            <span class="bp-step-badge">Katman 3: Yüzeysel Sonuç</span>
+                        </div>
+                        <p class="bp-question" id="bp-q3-text">Bu araştırmadaki yüzeysel hata nedir?</p>
+                        <div class="bp-options-grid" id="bp-q3-options">
+                            <!-- Injected dynamically -->
+                        </div>
+                    </div>
+
+                    <!-- Layer 2: Method / Design -->
+                    <div class="backprop-step-card locked" id="bp-step-2">
+                        <div class="bp-step-header">
+                            <span class="bp-step-badge">Katman 2: Yöntemsel Boşluk</span>
+                        </div>
+                        <p class="bp-question" id="bp-q2-text">Araştırma deseninde hangi alternatif açıklama dışarıda bırakılmıştır?</p>
+                        <div class="bp-options-grid" id="bp-q2-options">
+                            <!-- Injected dynamically -->
+                        </div>
+                    </div>
+
+                    <!-- Layer 1: Concept -->
+                    <div class="backprop-step-card locked" id="bp-step-1">
+                        <div class="bp-step-header">
+                            <span class="bp-step-badge">Katman 1: Kavramsal Ayrım</span>
+                        </div>
+                        <p class="bp-question" id="bp-q1-text">Zihnimizde hangi iki temel bilimsel kavram birbirine eşit varsayılmıştır?</p>
+                        <div class="bp-options-grid" id="bp-q1-options">
+                            <!-- Injected dynamically -->
+                        </div>
+                    </div>
+
+                    <!-- Layer 0: Root Premise (w0) -->
+                    <div class="backprop-step-card locked is-root-step" id="bp-step-0">
+                        <div class="bp-step-header">
+                            <span class="bp-step-badge">Katman 0: Kök Yanılgı</span>
+                        </div>
+                        <p class="bp-question" id="bp-q0-text">Bu hatayı otomatik olarak üreten zihnimizdeki gizli ön kabul nedir?</p>
+                        <div class="bp-options-grid" id="bp-q0-options">
+                            <!-- Injected dynamically -->
+                        </div>
+                    </div>
+                </div>
+
+                <div class="backprop-feedback-banner hidden" id="bp-success-banner">
+                    <h4>🎯 Mükemmel! Kök yanılgıyı başarıyla teşhis ettiniz.</h4>
+                    <p>Hatanızın formülden değil, zihninizdeki kök ön kabulden kaynaklandığını geriye doğru kanıtladınız. Şimdi bu kuralı güncelleyelim.</p>
+                </div>
+
+                <div class="stage-footer-actions">
+                    <button id="btn-backprop-proceed" class="btn-academic-primary disabled-btn" disabled>Tüm Katmanları Teşhis Ediniz ➔</button>
+                </div>
+            </div>
+
+            <!-- STAGE CARD: Phase 4 (Weight Update) -->
+            <div class="study-card hidden" id="phase-4-card">
+                <div class="card-headline">
+                    <span class="phase-pill pill-update">FAZ 4: ŞEMA KALİBRASYONU</span>
+                    <h2>Metodolojik İlkenizi Güncelleyin</h2>
+                </div>
+
+                <div class="schema-calibration-box">
+                    <div class="schema-entry former-error">
+                        <span class="schema-tag tag-red">Eski Yanılgınız:</span>
+                        <p id="schema-old-text">-</p>
+                    </div>
+                    <div class="schema-entry new-rule">
+                        <span class="schema-tag tag-green">Yeni Metodolojik İlkeniz:</span>
+                        <textarea id="schema-new-input" rows="3" placeholder="Bu döngüden çıkardığınız temel metodolojik ilkeyi kendi cümlelerinizle yazınız..." required></textarea>
+                    </div>
+                </div>
+
+                <div class="confidence-box" style="margin-top: 15px;">
+                    <div class="confidence-title-row">
+                        <label for="post-confidence-range" class="bold-label">Bu Yeni İlkenize Ne Kadar Güveniyorsunuz?</label>
+                        <span id="post-confidence-val-display" class="confidence-score-badge">1 / 10 (Düşük Güven)</span>
+                    </div>
+                    <p class="field-subtext">Hatanızı fark edip şemanızı güncelledikten sonraki yeni epistemik güven seviyenizi 1 ile 10 arasında belirtiniz.</p>
+                    <input type="range" id="post-confidence-range" min="1" max="10" value="1" class="clean-slider">
+                </div>
+
+                <div class="success-banner hidden" id="epoch-success-card">
+                    <h4 id="epoch-success-title">✓ Metodolojik İlke Zihne Kaydedildi</h4>
+                    <p id="epoch-success-desc">Zihninizdeki epistemik kural başarıyla güncellendi. Şimdi anketi doldurarak bir sonraki derinleştirme döngüsüne geçebilirsiniz.</p>
+                </div>
+
+                <div class="stage-footer-actions">
+                    <button id="btn-update-weight" class="btn-academic-primary">Metodolojik İlkeyi Zihnime Kaydet</button>
+                    <button id="btn-open-survey" class="btn-survey hidden">📝 Seansı Tamamla (Paas Bilişsel Yük Ölçeği)</button>
+                    <button id="btn-next-epoch" class="btn-academic-secondary hidden">Sonraki Derinleştirme Döngüsüne Geç ➔</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================================= -->
+    <!-- VIEW 2B: ARAŞTIRMA TAMAMLANDI VE KATILIMCI YANIT ÖZETİ                    -->
+    <!-- ========================================================================= -->
+    <div id="view-completed" class="view-container hidden">
+        <div class="completed-paper-card">
+            <div class="consent-header">
+                <span class="academic-supertitle">ARAŞTIRMA OTURUMU TAMAMLANDI</span>
+                <h1 class="consent-title">Katılımınız İçin Teşekkür Ederiz</h1>
+                <p class="consent-lead">4 araştırma vakası ve 12 öğrenme döngüsünün tamamını başarıyla bitirdiniz. Tüm yanıtlarınız araştırma veri tabanına anonim olarak kaydedilmiştir.</p>
+            </div>
+
+            <div class="completed-meta-banner">
+                <div><span>Katılımcı Kodu:</span> <strong id="completed-part-id">-</strong></div>
+                <div><span>Tamamlanan Döngü:</span> <strong id="completed-count">12 / 12</strong></div>
+                <div><span>Toplam Çalışma Süresi:</span> <strong id="completed-total-time">-</strong></div>
+            </div>
+
+            <div class="completed-privacy-note">
+                <strong>⚠️ Verilerinize ilişkin inceleme / silme talebi için bu anonim kodu saklayınız: <span id="completed-privacy-code">-</span></strong>
+                <p>Kodunuzu iletmek suretiyle verilerinizin araştırmadan çıkarılmasını talep edebilirsiniz: <a href="mailto:hakankilinc@anadolu.edu.tr">hakankilinc@anadolu.edu.tr</a></p>
+                <p id="completed-sync-note" class="hidden"></p>
+            </div>
+
+            <div class="completed-summary-section">
+                <h3>Tüm Vakalara Verdiğiniz Yanıtların Özeti</h3>
+                <p class="field-subtext">Aşağıda 4 vaka boyunca verdiğiniz tüm açık uçlu yanıtları, güncellediğiniz metodolojik ilkeleri ve değerlendirme puanlarınızı inceleyebilirsiniz.</p>
+                <div id="completed-responses-list" class="completed-responses-list">
+                    <!-- Injected by JS -->
+                </div>
+            </div>
+
+            <div class="consent-footer-note">
+                <span>Çalışma hakkında sorularınız için: <a href="mailto:hakankilinc@anadolu.edu.tr">hakankilinc@anadolu.edu.tr</a></span>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- ========================================================================= -->
+        <!-- ========================================================================= -->
+        <!-- ========================================================================= -->
+    <!-- VIEW 3: ARAŞTIRMACI KONTROL PANELİ (GİZLİ / ŞİFRELİ DASHBOARD)            -->
+    <!-- ========================================================================= -->
+    <div id="view-researcher" class="view-container hidden">
+        <header class="researcher-header">
+            <div class="researcher-title-area">
+                <span class="admin-badge">🛡️ ARAŞTIRMACI KONTROL PANELİ</span>
+                <h1>Lisansüstü Deney ve Telemetri Veri Yönetimi</h1>
+                <p>Eğitim Teknolojileri ve Uzaktan Eğitim Anabilim Dalı — Geri Yayılımlı Öğrenme Modeli Veri Analitiği</p>
+            </div>
+            <div class="researcher-header-actions">
+                <button id="btn-export-csv-top" class="btn-admin-export">📊 SPSS / Excel CSV İndir</button>
+                <button id="btn-export-json-top" class="btn-admin-export">📄 JSON Telemetri İndir</button>
+                <button id="btn-close-researcher-panel" class="btn-return-study">⬅️ Katılımcı Arayüzüne Dön</button>
+            </div>
+        </header>
+
+        <div id="storage-status-banner" class="storage-status-banner">
+            Veritabanı konumu kontrol ediliyor…
+        </div>
+
+                <!-- Researcher Dashboard Stats -->
+        <div class="researcher-dashboard-stats" style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 15px; margin-bottom: 20px;">
+            <div class="admin-panel-card" style="padding: 15px;">
+                <h5 style="color: var(--text-muted); font-size: 0.75rem; text-transform: uppercase; margin-bottom: 5px;">Toplam Katılımcı</h5>
+                <div class="stat-value" id="stat-total-participants" style="font-size: 1.8rem; font-weight: 700; color: var(--primary-color);">0</div>
+            </div>
+            <div class="admin-panel-card" style="padding: 15px;">
+                <h5 style="color: var(--text-muted); font-size: 0.75rem; text-transform: uppercase; margin-bottom: 5px;">Toplam Seans</h5>
+                <div class="stat-value" id="stat-total-sessions" style="font-size: 1.8rem; font-weight: 700; color: var(--primary-color);">0</div>
+            </div>
+            <div class="admin-panel-card" style="padding: 15px;">
+                <h5 style="color: var(--text-muted); font-size: 0.75rem; text-transform: uppercase; margin-bottom: 5px;">Ort. Bilişsel Kayıp</h5>
+                <div class="stat-value" id="stat-mean-loss" style="font-size: 1.8rem; font-weight: 700; color: var(--error-red);">-</div>
+            </div>
+            <div class="admin-panel-card" style="padding: 15px;">
+                <h5 style="color: var(--text-muted); font-size: 0.75rem; text-transform: uppercase; margin-bottom: 5px;">Ort. PAAS Çaba</h5>
+                <div class="stat-value" id="stat-mean-paas" style="font-size: 1.8rem; font-weight: 700; color: var(--accent-blue);">-</div>
+            </div>
+            <div class="admin-panel-card" style="padding: 15px;">
+                <h5 style="color: var(--text-muted); font-size: 0.75rem; text-transform: uppercase; margin-bottom: 5px;">Ort. MCE Puanı</h5>
+                <div class="stat-value" id="stat-mean-mce" style="font-size: 1.8rem; font-weight: 700; color: var(--success-green);">-</div>
+            </div>
+        </div>
+
+        <div class="analytics-grid">
+            <div class="admin-panel-card analytics-card">
+                <h4>1. Bilişsel Yük (PAAS) Dağılımı</h4>
+                <p class="chart-note">1–9 arası verilen yanıtların frekansı</p>
+                <div id="chart-paas" class="chart-host"></div>
+            </div>
+            <div class="admin-panel-card analytics-card">
+                <h4>2. Ön Güven ↔ Doğruluk</h4>
+                <p class="chart-note">Noktalar seanslar, kesikli çizgi ideal kalibrasyon</p>
+                <div id="chart-calibration" class="chart-host"></div>
+            </div>
+            <div class="admin-panel-card analytics-card">
+                <h4>3. Döngü Bazında Ortalama Kayıp</h4>
+                <p class="chart-note">Döngü 1 → 3 öğrenme eğrisi (0–10, düşük daha iyi)</p>
+                <div id="chart-loss" class="chart-host"></div>
+            </div>
+            <div class="admin-panel-card analytics-card">
+                <h4>4. Vaka Bazında Doğruluk</h4>
+                <p class="chart-note">Rubrik puanından hesaplanan ortalama doğruluk</p>
+                <div id="chart-scenario" class="chart-host"></div>
+            </div>
+        </div>
+
+        <div class="admin-panel-card" style="margin-bottom: 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                <h3>Katılımcı Seans Telemetrisi (Anlık Akış)</h3>
+            </div>
+            <div style="overflow-x: auto;">
+                <table class="clean-rubric-table" style="width: 100%; text-align: left; border-collapse: collapse; font-size: 0.78rem;">
+                    <thead>
+                        <tr>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Tarih / Saat</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Sunucu Zamanı</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Katılımcı ID</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Eğitim</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Bölüm</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Aşama</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Konu</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Döngü</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Ön-Güven</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Son-Güven</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Kayıp</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">MCE</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">GY Hata</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Katman / Anket (sn)</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Süre</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Cihaz</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Sekme Değ.</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Gizli Süre</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">PAAS</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Epistemik</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">İlk Yanıt</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Güncellenen Şema</th>
+                            <th style="padding: 10px; border-bottom: 2px solid #ddd;">Nitel Görüş</th>
+                        </tr>
+                    </thead>
+                    <tbody id="admin-log-body">
+                        <!-- Injected by JS -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="researcher-dashboard-grid">
+            <!-- Google Sheets Integration Banner -->
+            <div class="admin-panel-card" style="margin-bottom: 20px; border-left: 4px solid var(--success-green);">
+                <div class="card-top-flex" style="margin-bottom: 10px;">
+                    <div>
+                        <span class="admin-badge" style="color: var(--success-green);">🟢 SUNUCU TARAFLI GOOGLE SHEETS AKTARIMI</span>
+                        <h3>Google E-Tablolar (Sheets) Webhook Bağlantısı</h3>
+                        <p>Webhook adresi tarayıcılarda tutulmaz; <code>GOOGLE_SHEET_WEBHOOK_URL</code> HF Secret olarak tanımlanır ve her seans sunucudan iletilir.</p>
+                    </div>
+                    <div>
+                        <button id="btn-test-sheet-url" class="btn-academic-secondary" style="padding: 8px 14px; font-size: 0.82rem; white-space: nowrap;">📡 Test Verisi Gönder</button>
+                    </div>
+                </div>
+                <p id="sheet-status-text" style="font-size: 0.85rem; color: var(--text-muted);">Durum kontrol ediliyor…</p>
+            </div>
+
+            <!-- Data Management -->
+            <div class="admin-panel-card" style="border-left: 4px solid var(--accent-red);">
+                <div class="card-top-flex">
+                    <div>
+                        <span class="admin-badge" style="color: var(--accent-red);">⚠️ DİKKAT: VERİTABANI SIFIRLAMA</span>
+                        <h3>Araştırma Veritabanını Temizle</h3>
+                        <p>Sunucudaki (app.py) tüm seans kayıtlarını kalıcı olarak siler.</p>
+                    </div>
+                    <div>
+                        <button id="btn-clear-all-data" class="btn-danger-outline" style="border-color: var(--accent-red); color: var(--accent-red); padding: 8px 16px; font-size: 0.82rem; font-weight: 600; cursor: pointer; background: transparent; border-radius: var(--radius-sm);">🚨 Tüm Verileri Sıfırla</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- ========================================================================= -->
+    <!-- MODALS: LOGIN & PAAS SCALE SURVEY                                         -->
+    <!-- ========================================================================= -->
+    <div class="academic-modal-overlay hidden" id="modal-login">
+        <div class="academic-modal-card modal-small">
+            <div class="modal-header">
+                <span class="modal-tag">YETKİLİ ARAŞTIRMACI GİRİŞİ</span>
+                <h2>Araştırmacı Kimlik Doğrulama</h2>
+                <p>Veri tabanına erişmek için araştırmacı şifrenizi giriniz.</p>
+            </div>
+            <form id="form-researcher-login" class="modal-form">
+                <div class="form-row">
+                    <label for="input-admin-pass">Araştırmacı Şifresi:</label>
+                    <input type="password" id="input-admin-pass" placeholder="••••••••" required autofocus>
+                    <small>Yalnızca yetkili araştırmacı erişimine açıktır.</small>
+                </div>
+                <div class="modal-actions-space">
+                    <button type="button" id="btn-cancel-login" class="btn-academic-secondary">İptal</button>
+                    <button type="submit" class="btn-academic-primary">Giriş Yap ➔</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="academic-modal-overlay hidden" id="modal-survey">
+        <div class="academic-modal-card modal-large">
+            <div class="modal-header">
+                <span class="modal-tag tag-green-bg">STANDART BİLİMSEL ÖLÇEK</span>
+                <h2>Paas Bilişsel Yük & Öğrenme Deneyimi Ölçeği</h2>
+                <p>Eğitim teknolojileri literatüründe kabul görmüş standart Türkçe ölçeklerle bu problemdeki zihinsel süreçlerinizi değerlendiriniz.</p>
+            </div>
+            
+            <form id="form-survey" class="modal-form">
+                <div class="survey-section-box">
+                    <label class="survey-main-label">1. Paas Öznel Zihinsel Çaba / Bilişsel Yük Ölçeği (Kılıç & Karadeniz, 2004):</label>
+                    <p class="survey-desc">Bu araştırma problemini çözerken ve geriye yayılım ile kök neden analizi yaparken ne kadar <strong>zihinsel çaba</strong> harcadınız?</p>
+                    
+                    <div class="paas-scale-container">
+                        <label class="paas-radio-pill"><input type="radio" name="paas_effort" value="1"> 1 - Çok çok az zihinsel çaba</label>
+                        <label class="paas-radio-pill"><input type="radio" name="paas_effort" value="2"> 2 - Çok az zihinsel çaba</label>
+                        <label class="paas-radio-pill"><input type="radio" name="paas_effort" value="3"> 3 - Az zihinsel çaba</label>
+                        <label class="paas-radio-pill"><input type="radio" name="paas_effort" value="4"> 4 - Oldukça az zihinsel çaba</label>
+                        <label class="paas-radio-pill"><input type="radio" name="paas_effort" value="5"> 5 - Ne az ne çok (Orta düzeyde) zihinsel çaba</label>
+                        <label class="paas-radio-pill"><input type="radio" name="paas_effort" value="6"> 6 - Oldukça fazla zihinsel çaba</label>
+                        <label class="paas-radio-pill"><input type="radio" name="paas_effort" value="7"> 7 - Fazla zihinsel çaba</label>
+                        <label class="paas-radio-pill"><input type="radio" name="paas_effort" value="8"> 8 - Çok fazla zihinsel çaba</label>
+                        <label class="paas-radio-pill"><input type="radio" name="paas_effort" value="9"> 9 - Çok çok fazla zihinsel çaba</label>
+                    </div>
+                </div>
+
+                <div class="survey-section-box">
+                    <label class="survey-main-label">2. Epistemik Kök Neden Farkındalığı:</label>
+                    <p class="survey-desc">İnteraktif geri yayılım süreci, hatanızın yüzeysel bir işlemden değil "kök epistemik varsayımdan" kaynaklandığını anlamanızı ne derece sağladı?</p>
+                    <div class="likert-5-row">
+                        <label class="likert-opt"><input type="radio" name="clarity" value="1"> 1 - Hiç</label>
+                        <label class="likert-opt"><input type="radio" name="clarity" value="2"> 2 - Az</label>
+                        <label class="likert-opt"><input type="radio" name="clarity" value="3"> 3 - Orta</label>
+                        <label class="likert-opt"><input type="radio" name="clarity" value="4"> 4 - Yüksek</label>
+                        <label class="likert-opt"><input type="radio" name="clarity" value="5"> 5 - Çok Yüksek</label>
+                    </div>
+                </div>
+
+                <div class="survey-section-box" id="survey-qualitative-box">
+                    <label for="survey-qualitative" class="survey-main-label">3. Nitel Öğrenme Deneyimi ve Yöntem Karşılaştırması <small>(her vakanın son döngüsünde sorulur)</small>:</label>
+                    <p class="survey-desc">Bu "Geri Yayılımlı Öğrenme" tekniği, geleneksel yöntemlere kıyasla metodolojik düşünme biçiminizde nasıl bir dönüşüm yarattı?</p>
+                    <textarea id="survey-qualitative" rows="3" placeholder="Örn: Katman katman geriye giderek hatamın kök ön kabulünü teşhis etmek metodolojik bakış açımı tamamen değiştirdi..." required></textarea>
+                </div>
+
+                <div class="modal-actions">
+                    <button type="submit" class="btn-academic-primary">Değerlendirmeyi Tamamla ve Veriyi Kaydet ➔</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="app.js?v=4.4"></script>
+</body>
+</html>

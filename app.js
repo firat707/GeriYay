@@ -1,0 +1,2026 @@
+// Lisansüstü Bilimsel Araştırma Yöntemleri • Geri Yayılımlı Öğrenme Laboratuvarı
+// Versiyon 4.0: 4 Evrensel Vaka, Max 3 Epoch ve İnteraktif Geri Yayılım Teşhis Motoru
+
+const scenarios = {
+    correlation: {
+        id: 'correlation',
+        category: 'Nedensel Çıkarım',
+        topic: 'Korelasyonu Nedensellik Sanma ve Üçüncü Değişken (Confounder) Yanılgısı',
+        epochs: [
+            {
+                epoch: 1,
+                subtitle: 'Temel Vaka: Sosyal Medya ve Notlar',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> 500 öğrencide sosyal medya süresi arttıkça not ortalaması düşüyor (r = -0.48, p < 0.001).</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın çıkarımı:</strong> <em>"Sosyal medya notları düşürüyor; kullanım kısıtlanmalı."</em>
+                    </div>
+                `,
+                groundTruth: `Birlikte görülme (korelasyon), birinin diğerinin nedeni olduğu anlamına gelmez. Uyku, stres, ders çalışma süresi gibi üçüncü bir etken ikisini birden etkileyebilir; notu düşük olan öğrenci de sosyal medyaya daha çok yönelebilir. Bu yüzden sadece kısıtlama kararı bu veriye dayanamaz.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Korelasyonun neden-sonuç olmadığını belirtme', weight: 0.4, keywords: ['korelasyon', 'nedensel', 'neden-sonuç', 'neden sonuç', 'sebep değildir', 'kanıtlamaz'] },
+                    { id: 'c2', name: 'Üçüncü/karıştırıcı bir etkeni belirtme', weight: 0.35, keywords: ['üçüncü', 'karıştır', 'başka', 'uyku', 'stres', 'kaygı', 'çalışma', 'motivasyon'] },
+                    { id: 'c3', name: 'Ters yön veya kısıtlamanın geçersizliğini belirtme', weight: 0.25, keywords: ['ters', 'tam tersi', 'kaçış', 'kısıtla', 'yeterli değil', 'kesin değil'] }
+                ],
+                backpropSteps: {
+                    q3: {
+                        question: "Katman 3: 'Sosyal medya notları düşürüyor' çıkarımının ana sorunu nedir?",
+                        options: [
+                            { text: "500 öğrenci azdır.", correct: false, feedback: "500 öğrenci yeterli olabilir; sorun sayı değil." },
+                            { text: "Birlikte görülme bulgusu, neden-sonuç ilişkisiyle karıştırılmış.", correct: true, feedback: "Doğru. Veri bir ilişki gösteriyor; sosyal medyanın nota neden olduğunu kanıtlamıyor." },
+                            { text: "r değeri zayıftır.", correct: false, feedback: "Sorun katsayının gücü değil, yorumudur." }
+                        ]
+                    },
+                    q2: {
+                        question: "Katman 2: Hangi alternatif açıklama gözden kaçmış olabilir?",
+                        options: [
+                            { text: "Öğrencilerin yaş dağılımı.", correct: false, feedback: "Buradaki temel alternatif bu değil." },
+                            { text: "Stres, uyku veya ders çalışma süresi gibi üçüncü bir etken.", correct: true, feedback: "Doğru. Üçüncü etken iki değişkeni de etkileyebilir." },
+                            { text: "Hangi sosyal medya uygulaması kullanıldığı.", correct: false, feedback: "Bu ayrıntı ana yöntembilim hatasını açıklamaz." }
+                        ]
+                    },
+                    q1: {
+                        question: "Katman 1: Hangi iki kavram karıştırılmış?",
+                        options: [
+                            { text: "Birlikte görülme ile neden-sonuç.", correct: true, feedback: "Doğru. Birlikte olmak, sebep olmak demek değildir." },
+                            { text: "Anket ile mülakat.", correct: false, feedback: "Hata veri toplama aracında değil." },
+                            { text: "Yüksek lisans ile doktora.", correct: false, feedback: "Bu kavramlar bu vakayla ilgili değil." }
+                        ]
+                    },
+                    q0: {
+                        question: "Katman 0: Bu hatayı doğuran temel varsayım hangisi?",
+                        options: [
+                            { text: "İki şey birlikteyse biri diğerinin sebebidir.", correct: true, feedback: "Doğru. Bu, en temel yanılgıdır." },
+                            { text: "Araştırmalar sadece laboratuvarda yapılmalıdır.", correct: false, feedback: "Bu, vakadaki kök yanılgı değil." }
+                        ]
+                    }
+                },
+                oldSchema: "İki şey birlikte görülüyorsa biri diğerinin sebebidir.",
+                recommendedUpdate: "Birlikte görülme, sebep kanıtı değildir; üçüncü etkenler kontrol edilmelidir."
+            },
+            {
+                epoch: 2,
+                subtitle: 'Derinleştirme 1: Sabahlamak ve Sınav',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> Kütüphanede sabahlayan öğrencilerin sınav notları ortalama 15 puan daha yüksek.</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın önerisi:</strong> <em>"Başarı için sabahlamak zorunlu olsun."</em>
+                    </div>
+                `,
+                groundTruth: `Sabahlamak başarıyı tek başına açıklamaz. Sabahlayan öğrenciler zaten daha motive veya daha çalışkan olabilir. Ayrıca herkesi sabahlatmak uykusuzluk yapıp zararlı da olabilir.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Sabahlamanın tek neden olmadığını belirtme', weight: 0.4, keywords: ['sebep değil', 'neden değil', 'tek başına', 'korelasyon', 'kesin değil'] },
+                    { id: 'c2', name: 'Motivasyon/çalışkanlık gibi üçüncü etken', weight: 0.35, keywords: ['motivasyon', 'çalışkan', 'hedef', 'azim', 'üçüncü', 'başka'] },
+                    { id: 'c3', name: 'Zorunluluğun zarar verebileceğini belirtme', weight: 0.25, keywords: ['uyku', 'zarar', 'ters', 'yor', 'düşür', 'zorunlu'] }
+                ],
+                backpropSteps: {
+                    q3: {
+                        question: "Katman 3: 'Sabahlamak başarıyı artırır' önerisinin ana sorunu nedir?",
+                        options: [
+                            { text: "Sabahlayan öğrencilerin yüksek not alması, sabahlamanın başarıya neden olduğunu kanıtlamaz.", correct: true, feedback: "Doğru. İlişki var, ama sebep kanıtlanmamış." },
+                            { text: "Kütüphane küçükmüş.", correct: false, feedback: "Bu yöntem sorusu değil." }
+                        ]
+                    },
+                    q2: {
+                        question: "Katman 2: Gözden kaçan etken hangisi olabilir?",
+                        options: [
+                            { text: "Öğrencinin motivasyonu ve çalışma alışkanlığı.", correct: true, feedback: "Doğru." },
+                            { text: "Kütüphaneye nasıl gidildiği.", correct: false, feedback: "İlgisiz." }
+                        ]
+                    },
+                    q1: {
+                        question: "Katman 1: Hangi mantık hatası var?",
+                        options: [
+                            { text: "Birlikte görülen davranışı tek neden saymak.", correct: true, feedback: "Doğru." },
+                            { text: "Sınav sorularını tartışmamak.", correct: false, feedback: "İlgisiz." }
+                        ]
+                    },
+                    q0: {
+                        question: "Katman 0: En temel kural hangisi?",
+                        options: [
+                            { text: "Gizli etkenler kontrol edilmeden politika yapılmamalı.", correct: true, feedback: "Doğru." },
+                            { text: "Herkes sabahlamalıdır.", correct: false, feedback: "Bu bir genelleme hatası." }
+                        ]
+                    }
+                },
+                oldSchema: "Sabahlayanlar başarılıysa sabahlamak sebepdir.",
+                recommendedUpdate: "Başarının arkasında motivasyon gibi başka etkenler olabilir; tek alışkanlığa sebep yüklenemez."
+            },
+            {
+                epoch: 3,
+                subtitle: 'Derinleştirme 2: Eğitim Videosu ve Satış',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> Satış videolarını çok izleyen çalışanlar daha çok satış yapıyor.</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın önerisi:</strong> <em>"Herkes günde 2 saat video izlemeli."</em>
+                    </div>
+                `,
+                groundTruth: `Videoları çok izleyenler zaten daha deneyimli, hırslı veya motive olabilir. Bu yüzden satış artışının tek nedeni video olmayabilir; herkese zorunlu izletmek aynı sonucu vermeyebilir.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Motivasyon/deneyim gibi üçüncü etken', weight: 0.4, keywords: ['motivasyon', 'hırs', 'deneyim', 'yetenek', 'üçüncü', 'başka'] },
+                    { id: 'c2', name: 'Videonun tek neden olmadığını belirtme', weight: 0.35, keywords: ['sebep değil', 'neden değil', 'tek', 'korelasyon', 'kesin'] },
+                    { id: 'c3', name: 'Zorunlu izlemenin aynı sonucu vermeyebileceği', weight: 0.25, keywords: ['zorunlu', 'herkes', 'aynı', 'artırmaz', 'garanti'] }
+                ],
+                backpropSteps: {
+                    q3: {
+                        question: "Katman 3: 'Videolar satışları artırıyor' çıkarımının ana sorunu nedir?",
+                        options: [
+                            { text: "Video izleme ile satışın birlikte görülmesi, videonun satışı artırdığı sanılmış.", correct: true, feedback: "Doğru. İki şey birlikte görülünce biri diğerinin nedeni olmaz." },
+                            { text: "Videolar uzunmuş.", correct: false, feedback: "Bu yöntem sorunu değil." }
+                        ]
+                    },
+                    q2: {
+                        question: "Katman 2: Gözden kaçan etken hangisi olabilir?",
+                        options: [
+                            { text: "Çalışanın deneyimi ve motivasyonu.", correct: true, feedback: "Doğru." },
+                            { text: "İnternet hızı.", correct: false, feedback: "İlgisiz." }
+                        ]
+                    },
+                    q1: {
+                        question: "Katman 1: Hangi mantık hatası var?",
+                        options: [
+                            { text: "Birlikte görülmeyi neden sanmak.", correct: true, feedback: "Doğru." },
+                            { text: "Şirket bütçesini tartışmamak.", correct: false, feedback: "İlgisiz." }
+                        ]
+                    },
+                    q0: {
+                        question: "Katman 0: Temel kural hangisi?",
+                        options: [
+                            { text: "Gizli farklar kontrol edilmeden neden-sonuç kurulmaz.", correct: true, feedback: "Doğru." },
+                            { text: "Video eğitimi gereksizdir.", correct: false, feedback: "Bu, doğru kural değil." }
+                        ]
+                    }
+                },
+                oldSchema: "Çok video izleyen çok satıyorsa video sebepdir.",
+                recommendedUpdate: "Başarının arkasındaki kişi farkları kontrol edilmeden eğitime doğrudan neden-sonuç yüklenemez."
+            }
+        ]
+    },
+    sampling: {
+        id: 'sampling',
+        category: 'Örnekleme & Genelleme',
+        topic: 'Örneklem Temsiliyeti ve Gönüllü Seçilim Yanlılığı (Selection Bias)',
+        epochs: [
+            {
+                epoch: 1,
+                subtitle: 'Temel Vaka: LinkedIn Anketi',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> Bir öğrenci LinkedIn'de anket yapıyor. 1000 kişinin %88'i "Online eğitim daha iyi" diyor.</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın çıkarımı:</strong> <em>"Türkiye'deki çoğunluk online eğitimi tercih ediyor."</em>
+                    </div>
+                `,
+                groundTruth: `LinkedIn kullananlar herkesin temsilcisi değildir. Dijital erişimi az olanlar, farklı yaş grupları veya bu platformu kullanmayanlar dışarıda kalır. Örneklem büyük olsa da taraflıysa genelleme yapılamaz.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Örneklemin taraflı/özel grup olduğunu belirtme', weight: 0.4, keywords: ['taraflı', 'yanlı', 'seçilim', 'gönüllü', 'özel grup', 'linkedin'] },
+                    { id: 'c2', name: 'Herkesi temsil etmediğini belirtme', weight: 0.35, keywords: ['temsil', 'evren', 'türkiye', 'herkes', 'dışarıda', 'kapsam'] },
+                    { id: 'c3', name: 'Büyük sayının yanlılığı düzeltmediğini belirtme', weight: 0.25, keywords: ['1000', 'büyük', 'sayı', 'yetmez', 'düzeltmez', 'genellenemez'] }
+                ],
+                backpropSteps: {
+                    q3: {
+                        question: "Katman 3: 'Türkiye'nin çoğunluğu online eğitimi tercih ediyor' genellemesinin ana sorunu nedir?",
+                        options: [
+                            { text: "LinkedIn'deki 1000 kişinin görüşü, tüm Türkiye'nin görüşü sayılmış.", correct: true, feedback: "Doğru. Katılımcılar tüm ülkeyi temsil etmiyor." },
+                            { text: "1000 kişi çok azdır.", correct: false, feedback: "Sorun sayıdan çok, kimin katıldığıdır." }
+                        ]
+                    },
+                    q2: {
+                        question: "Katman 2: Kimler dışarıda kalmış olabilir?",
+                        options: [
+                            { text: "LinkedIn kullanmayan veya internet erişimi sınırlı olanlar.", correct: true, feedback: "Doğru." },
+                            { text: "Yurtdışındaki akademisyenler.", correct: false, feedback: "Bu, asıl temsil sorunu değil." }
+                        ]
+                    },
+                    q1: {
+                        question: "Katman 1: Hangi iki kavram karışmış?",
+                        options: [
+                            { text: "Çok kişi olması ile herkesi temsil etme.", correct: true, feedback: "Doğru." },
+                            { text: "Nitel ile nicel araştırma.", correct: false, feedback: "İlgisiz." }
+                        ]
+                    },
+                    q0: {
+                        question: "Katman 0: Temel yanılgı hangisi?",
+                        options: [
+                            { text: "Sayı büyükse örneklem taraflı olsa da olur.", correct: true, feedback: "Doğru." },
+                            { text: "İnternette anket yapılamaz.", correct: false, feedback: "Yapılabilir, ama genelleme dikkat ister." }
+                        ]
+                    }
+                },
+                oldSchema: "Sayı büyükse sonuç herkese genellenebilir.",
+                recommendedUpdate: "Genelleme için örneklemin büyük olması değil, hedef grubu temsil etmesi gerekir."
+            },
+            {
+                epoch: 2,
+                subtitle: 'Derinleştirme 1: Hafıza Takviyesi',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> Hafıza şikayetiyle kliniğe gelen 200 gönüllü bir takviye alıyor ve test puanları %20 artıyor.</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın çıkarımı:</strong> <em>"Bu takviye herkesin hafızasını güçlendirir."</em>
+                    </div>
+                `,
+                groundTruth: `Kliniğe başvuranlar zaten hafıza sorunu yaşayan özel bir gruptur; sağlıklı herkesi temsil etmez. Ayrıca karşılaştırma grubu yoksa artışın takviyeden geldiği de kesin değildir.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Katılımcıların özel/taraflı grup olması', weight: 0.4, keywords: ['özel grup', 'hasta', 'şikayet', 'gönüllü', 'taraflı', 'seçilim'] },
+                    { id: 'c2', name: 'Herkese genellenemeyeceği', weight: 0.35, keywords: ['genellen', 'herkes', 'sağlıklı', 'temsil', 'evren'] },
+                    { id: 'c3', name: 'Karşılaştırma/kontrol eksikliği', weight: 0.25, keywords: ['kontrol', 'karşılaştır', 'plasebo', 'grup'] }
+                ],
+                backpropSteps: {
+                    q3: {
+                        question: "Katman 3: 'Bu takviye herkesin hafızasını güçlendirir' çıkarımının ana sorunu nedir?",
+                        options: [
+                            { text: "Hafıza şikayetiyle gelen özel grubun sonucu herkese genellenmiş.", correct: true, feedback: "Doğru. Bu grup sağlıklı herkesi temsil etmiyor." },
+                            { text: "Test süresi kısa.", correct: false, feedback: "Asıl sorun bu değil." }
+                        ]
+                    },
+                    q2: {
+                        question: "Katman 2: Bu grubun özelliği nedir?",
+                        options: [
+                            { text: "Zaten hafıza sorunu yaşayan gönüllüler olmaları.", correct: true, feedback: "Doğru." },
+                            { text: "Hastanenin merkezde olması.", correct: false, feedback: "İlgisiz." }
+                        ]
+                    },
+                    q1: {
+                        question: "Katman 1: Hangi kavram hatası var?",
+                        options: [
+                            { text: "Özel klinik grubunu tüm toplum sanmak.", correct: true, feedback: "Doğru." },
+                            { text: "Doz hesabı yapmak.", correct: false, feedback: "İlgisiz." }
+                        ]
+                    },
+                    q0: {
+                        question: "Katman 0: Temel kural hangisi?",
+                        options: [
+                            { text: "Özel gönüllü gruplar herkesi temsil etmeyebilir.", correct: true, feedback: "Doğru." },
+                            { text: "Hastanede araştırma yapılmaz.", correct: false, feedback: "Yanlış." }
+                        ]
+                    }
+                },
+                oldSchema: "Bir grupta işe yaradıysa herkes için geçerlidir.",
+                recommendedUpdate: "Özel bir gruptan gelen sonuç, hedef evreni temsil etmiyorsa herkese genellenemez."
+            },
+            {
+                epoch: 3,
+                subtitle: 'Derinleştirme 2: Robotik Atölyesi',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> Hafta sonu gönüllü robotik atölyesine gelen 40 öğrencinin matematiği yükseliyor.</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın önerisi:</strong> <em>"Tüm okullarda robotik zorunlu olsun."</em>
+                    </div>
+                `,
+                groundTruth: `Hafta sonu gelenler zaten istekli olabilir; aile desteği de yüksek olabilir. Bu grup tüm öğrencileri temsil etmez, zorunlu yapılınca aynı sonuç çıkmayabilir.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Gönüllü/istekli grubun özel olması', weight: 0.4, keywords: ['gönüllü', 'istekli', 'heves', 'aile', 'ilgi', 'seçilim'] },
+                    { id: 'c2', name: 'Tüm öğrencilere genellenemeyeceği', weight: 0.35, keywords: ['tüm', 'genellen', 'temsil', 'herkes', 'aynı'] },
+                    { id: 'c3', name: 'Zorunlunun aynı sonucu vermeyebileceği', weight: 0.25, keywords: ['zorunlu', 'aynı', 'çıkmaz', 'garanti'] }
+                ],
+                backpropSteps: {
+                    q3: { question: "Katman 3: 'Tüm okullarda robotik zorunlu olmalı' önerisinin ana sorunu nedir?", options: [{ text: "Gönüllü ve istekli 40 öğrencinin başarısı tüm öğrencilere genellenmiş.", correct: true, feedback: "Doğru. Bu grup herkesi temsil etmiyor." }, { text: "Atölye cumartesiymiş.", correct: false, feedback: "İlgisiz." }] },
+                    q2: { question: "Katman 2: Bu grubun farkı ne olabilir?", options: [{ text: "Zaten istekli öğrenciler ve ilgili aileler.", correct: true, feedback: "Doğru." }, { text: "Robot kitinin markası.", correct: false, feedback: "İlgisiz." }] },
+                    q1: { question: "Katman 1: Hangi kavram hatası var?", options: [{ text: "İstekli küçük grubu tüm öğrencilere eşitlemek.", correct: true, feedback: "Doğru." }, { text: "Matematikle kodlamayı ayırmak.", correct: false, feedback: "İlgisiz." }] },
+                    q0: { question: "Katman 0: Temel kural hangisi?", options: [{ text: "Gönüllü grubun başarısı herkese genellenemez.", correct: true, feedback: "Doğru." }, { text: "Kodlama faydasızdır.", correct: false, feedback: "Yanlış." }] }
+                },
+                oldSchema: "İstekli grupta işe yaradıysa herkese zorunlu olmalı.",
+                recommendedUpdate: "Gönüllü gruplar özel olabilir; zorunlu genel kitleye aynı sonuç beklenemez."
+            }
+        ]
+    },
+    question_bias: {
+        id: 'question_bias',
+        category: 'Ölçme & Geçerlilik',
+        topic: 'Yönlendirici Sorular (Leading Questions) ve Yapısal Geçerlilik Yanılgısı',
+        epochs: [
+            {
+                epoch: 1,
+                subtitle: 'Temel Vaka: Yönlendirici Anket Sorusu',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> Bir araştırmacı öğrencilere soruyor: <em>"Yenilikçi ve modern portalımız öğrenmenizi ne kadar kolaylaştırdı?"</em> %94 "kolaylaştırdı" diyor.</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın çıkarımı:</strong> <em>"Portal öğrenmeyi kanıtlanmış şekilde artırdı."</em>
+                    </div>
+                `,
+                groundTruth: `Soru yönlendiricidir; "yenilikçi, modern, kolaylaştırdı" ifadeleri cevabı etkiler. Ayrıca beğeni anketi gerçek öğrenmeyi ölçmez. Öğrenme için sınav, performans veya ön-son ölçüm gerekir.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Sorunun yönlendirici olduğunu belirtme', weight: 0.4, keywords: ['yönlendir', 'taraflı', 'övücü', 'beklenti', 'yanlı'] },
+                    { id: 'c2', name: 'Memnuniyet ile öğrenmenin aynı olmadığını belirtme', weight: 0.35, keywords: ['memnuniyet', 'algı', 'öğrenme', 'aynı değil', 'performans', 'başarı'] },
+                    { id: 'c3', name: 'Kanıtın yeterli olmadığını belirtme', weight: 0.25, keywords: ['kanıt', 'ölçmez', 'yeterli değil', 'geçersiz'] }
+                ],
+                backpropSteps: {
+                    q3: { question: "Katman 3: 'Portal öğrenmeyi kanıtlanmış şekilde artırdı' çıkarımının ana sorunu nedir?", options: [{ text: "Öğrencilerin memnuniyet cevabı, öğrenmenin gerçekten arttığına dair kanıt sayılmış.", correct: true, feedback: "Doğru. Beğenmek, öğrenmeyi kanıtlamaz." }, { text: "%94 çok yüksek.", correct: false, feedback: "Sorun oran değil." }] },
+                    q2: { question: "Katman 2: Sorunun sorunu nedir?", options: [{ text: "Soruda övücü ve yönlendirici ifadeler var.", correct: true, feedback: "Doğru." }, { text: "Türkçe yanlış yazılmış.", correct: false, feedback: "İlgisiz." }] },
+                    q1: { question: "Katman 1: Hangi kavramlar karışmış?", options: [{ text: "Beğenmek ile öğrenmek.", correct: true, feedback: "Doğru." }, { text: "Sınav süresi ile ders süresi.", correct: false, feedback: "İlgisiz." }] },
+                    q0: { question: "Katman 0: Temel yanılgı hangisi?", options: [{ text: "İnsanlara faydalı mı diye sormak öğrenmeyi kanıtlar.", correct: true, feedback: "Doğru." }, { text: "Anketler asla kullanılmaz.", correct: false, feedback: "Yanlış." }] }
+                },
+                oldSchema: "Öğrenci faydalı dediysen öğrenme kanıtlanmıştır.",
+                recommendedUpdate: "Beğeni anketi öğrenme kanıtı değildir; tarafsız soru ve nesnel ölçüm gerekir."
+            },
+            {
+                epoch: 2,
+                subtitle: 'Derinleştirme 1: Seminer Memnuniyeti',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> Seminer sonunda soruluyor: <em>"Bu ilham verici seminer liderlik becerinizi ne kadar geliştirdi?"</em> %98 olumlu yanıt veriyor.</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın çıkarımı:</strong> <em>"Seminer liderlik becerisini artırdı."</em>
+                    </div>
+                `,
+                groundTruth: `"İlham verici" ifadesi yönlendiricidir. Semineri beğenmek, liderlik becerisinin gerçekten arttığı anlamına gelmez; bunun için gözlem veya performans ölçümü gerekir.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Yönlendirici ifade', weight: 0.4, keywords: ['ilham', 'yönlendir', 'taraflı', 'övücü'] },
+                    { id: 'c2', name: 'Beğeni ile becerinin farklı olması', weight: 0.35, keywords: ['beğeni', 'memnuniyet', 'beceri', 'aynı değil', 'kanıtlamaz'] },
+                    { id: 'c3', name: 'Nesnel ölçüm gereği', weight: 0.25, keywords: ['gözlem', 'performans', 'nesnel', 'ölçüm', 'test'] }
+                ],
+                backpropSteps: {
+                    q3: { question: "Katman 3: 'Seminer liderlik becerisini artırdı' çıkarımının ana sorunu nedir?", options: [{ text: "Katılımcıların semineri beğenmesi, becerinin arttığına dair kanıt sayılmış.", correct: true, feedback: "Doğru. Beğeni, beceri gelişimini göstermez." }, { text: "Seminer 2 saatmiş.", correct: false, feedback: "İlgisiz." }] },
+                    q2: { question: "Katman 2: Soru tuzağı nedir?", options: [{ text: "'İlham verici' ifadesi yönlendirici.", correct: true, feedback: "Doğru." }, { text: "Kameralar kapalıymış.", correct: false, feedback: "İlgisiz." }] },
+                    q1: { question: "Katman 1: Hangi kavramlar karışmış?", options: [{ text: "Beğenmek ile beceri kazanmak.", correct: true, feedback: "Doğru." }, { text: "Sertifika ile ders.", correct: false, feedback: "İlgisiz." }] },
+                    q0: { question: "Katman 0: Temel kural hangisi?", options: [{ text: "Beğeni anketi beceri kanıtı değildir.", correct: true, feedback: "Doğru." }, { text: "Seminerler faydasızdır.", correct: false, feedback: "Yanlış." }] }
+                },
+                oldSchema: "Katılımcı gelişti dediysen beceri artmıştır.",
+                recommendedUpdate: "Beceri artışı beğeniyle değil, nesnel gözlem veya performansla ölçülmelidir."
+            },
+            {
+                epoch: 3,
+                subtitle: 'Derinleştirme 2: Tablet Sorusu',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> Velilere soruluyor: <em>"Çocuğunuzun sokakta zararlı şeyler yapması yerine evde eğitici tablet kullanmasını destekler misiniz?"</em> %92 destek çıkıyor.</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın çıkarımı:</strong> <em>"Veliler saatlerce tablet kullanımını onaylıyor."</em>
+                    </div>
+                `,
+                groundTruth: `Soru, "sokakta zararlı" seçeneğiyle veliyi korkutup tableti tek iyi seçenek gibi gösteriyor. Bu yönlendirici bir sorudur; "saatlerce tablet onayı" anlamına gelmez.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Yönlendirme/sahte ikilem', weight: 0.4, keywords: ['yönlendir', 'korku', 'sahte ikilem', 'ikilem', 'taraflı', 'mecbur'] },
+                    { id: 'c2', name: 'Saatlerce onayına genellenemeyeceği', weight: 0.35, keywords: ['saatlerce', 'onay', 'genellen', 'anlamına gelmez'] },
+                    { id: 'c3', name: 'Soru tasarımının geçersizliği', weight: 0.25, keywords: ['geçersiz', 'bilimsel değil', 'taraflı', 'hatalı'] }
+                ],
+                backpropSteps: {
+                    q3: { question: "Katman 3: 'Veliler saatlerce tablet kullanımını onaylıyor' çıkarımının ana sorunu nedir?", options: [{ text: "Yönlendirici soruya verilen 'evet' cevabı, genel tablet onayı olarak yorumlanmış.", correct: true, feedback: "Doğru. Soru cevabı yönlendiriyordu." }, { text: "Veliler çocuklarını sevmiyor.", correct: false, feedback: "İlgisiz." }] },
+                    q2: { question: "Katman 2: Soru tuzağı nedir?", options: [{ text: "Kötü bir seçenekle tableti tek iyi seçenek gibi göstermek.", correct: true, feedback: "Doğru." }, { text: "Anket internetten yapılmış.", correct: false, feedback: "İlgisiz." }] },
+                    q1: { question: "Katman 1: Hangi kavram hatası var?", options: [{ text: "Mecbur seçilen cevabı koşulsuz onay sanmak.", correct: true, feedback: "Doğru." }, { text: "Tablet ile telefonu karıştırmak.", correct: false, feedback: "İlgisiz." }] },
+                    q0: { question: "Katman 0: Temel kural hangisi?", options: [{ text: "Yönlendirici sorular güvenilir veri vermez.", correct: true, feedback: "Doğru." }, { text: "Tabletler zararlıdır.", correct: false, feedback: "Bu bir genelleme." }] }
+                },
+                oldSchema: "Evet cevabı çıktıysa soru iyidir.",
+                recommendedUpdate: "Soru nötr olmalıdır; yönlendirici sorular sonucu çarpıtır."
+            }
+        ]
+    },
+    survivorship: {
+        id: 'survivorship',
+        category: 'Örnekleme & Yanlılık',
+        topic: 'Hayatta Kalma Yanlılığı (Survivorship Bias) ve Sadece Başarılıları İnceleme Hatası',
+        epochs: [
+            {
+                epoch: 1,
+                subtitle: 'Temel Vaka: Sadece Başarılılara Bakmak',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> Doktorayı 3 yılda bitiren 10 kişiyle görüşülüyor. Hepsi "günde 4 saat uyudum, sosyal hayatı bıraktım" diyor.</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın çıkarımı:</strong> <em>"Başarının formülü: 4 saat uyku ve sosyal hayatı bırakmak."</em>
+                    </div>
+                `,
+                groundTruth: `Bu, hayatta kalma yanlılığıdır. Aynı şeyi yapıp tükenen, hastalanan veya doktorayı bırakanlar görülmüyor. Sadece başarılılara bakarak genel bir formül çıkarılamaz.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Sadece başarılılara bakıldığını/bırakanların unutulduğunu belirtme', weight: 0.4, keywords: ['başarılı', 'sadece', 'bırak', 'terk', 'başarısız', 'görünmeyen'] },
+                    { id: 'c2', name: 'Hayatta kalma/seçilim yanlılığına değinme', weight: 0.35, keywords: ['hayatta kal', 'survivorship', 'yanlı', 'seçilim', 'örneklem'] },
+                    { id: 'c3', name: 'Formülün genellenemeyeceğini belirtme', weight: 0.25, keywords: ['formül', 'genellen', 'kesin değil', 'kanıtlamaz', 'yanıltıcı'] }
+                ],
+                backpropSteps: {
+                    q3: { question: "Katman 3: '4 saat uyku başarının formülüdür' çıkarımının ana sorunu nedir?", options: [{ text: "Sadece başarıya ulaşan 10 kişiye bakılmış; aynı yolu izleyip başarısız olanlar göz ardı edilmiş.", correct: true, feedback: "Doğru. Başarısızlar olmadan formül kurulamaz." }, { text: "Mülakat yüz yüze yapılmamış.", correct: false, feedback: "Asıl sorun bu değil." }] },
+                    q2: { question: "Katman 2: Hangi grup unutulmuş?", options: [{ text: "Aynı şeyi yapıp doktorayı bırakanlar.", correct: true, feedback: "Doğru." }, { text: "Lisans öğrencileri.", correct: false, feedback: "İlgisiz." }] },
+                    q1: { question: "Katman 1: Hangi kural ihlal edilmiş?", options: [{ text: "Başarısızları görmeden neden bulunamaz.", correct: true, feedback: "Doğru." }, { text: "Uyku anketle ölçülmez.", correct: false, feedback: "İlgisiz." }] },
+                    q0: { question: "Katman 0: Temel yanılgı hangisi?", options: [{ text: "Sadece başarılılara bakmak yeterlidir.", correct: true, feedback: "Doğru." }, { text: "Az uyumak her zaman iyidir.", correct: false, feedback: "Bu kök yöntem hatası değil." }] }
+                },
+                oldSchema: "Başarılıların ortak özelliği başarı formülüdür.",
+                recommendedUpdate: "Sadece başarılılara bakmak yetmez; aynı yolu izleyip başaramayanlar da incelenmelidir."
+            },
+            {
+                epoch: 2,
+                subtitle: 'Derinleştirme 1: Okulu Bırakan Girişimciler',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> 5 ünlü girişimci üniversiteyi bırakıp başarılı olmuş.</p>
+                    <div class="methodology-box">
+                        <strong>Yazarın çıkarımı:</strong> <em>"Başarı için üniversiteyi bırakmak gerekir."</em>
+                    </div>
+                `,
+                groundTruth: `Okulu bırakıp başarısız olan çok daha fazla kişi görülemiyor. Sadece başarılı birkaç örneğe bakmak hayatta kalma yanlılığıdır; bırakmak başarı formülü sayılamaz.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Başarısız/görünmeyen grubu belirtme', weight: 0.4, keywords: ['başarısız', 'batan', 'iflas', 'görünmeyen', 'daha çok'] },
+                    { id: 'c2', name: 'Sadece başarılı örneklere bakma yanlılığı', weight: 0.35, keywords: ['sadece', 'başarılı', 'hayatta kal', 'yanlı', 'az örnek'] },
+                    { id: 'c3', name: 'Bırakmanın formül olmadığını belirtme', weight: 0.25, keywords: ['formül', 'sebep değil', 'genellen', 'kesin değil'] }
+                ],
+                backpropSteps: {
+                    q3: { question: "Katman 3: 'Başarı için üniversiteyi bırakmak gerekir' çıkarımının ana sorunu nedir?", options: [{ text: "Sadece başarılı birkaç girişimciye bakılmış; bırakıp başarısız olanlar göz ardı edilmiş.", correct: true, feedback: "Doğru. Görünmeyen çoğunluk atlanmış." }, { text: "Sektörler farklıymış.", correct: false, feedback: "İlgisiz." }] },
+                    q2: { question: "Katman 2: Görünmeyen grup kim?", options: [{ text: "Okulu bırakıp başarısız olanlar.", correct: true, feedback: "Doğru." }, { text: "Öğretmenler.", correct: false, feedback: "İlgisiz." }] },
+                    q1: { question: "Katman 1: Hangi kural ihlal edilmiş?", options: [{ text: "Sadece zirvedekilere bakmak riski gizler.", correct: true, feedback: "Doğru." }, { text: "Diploma şarttır.", correct: false, feedback: "Bu yöntem kuralı değil." }] },
+                    q0: { question: "Katman 0: Temel kural hangisi?", options: [{ text: "Görünmeyen başarısızlar incelenmeden kural yazılmaz.", correct: true, feedback: "Doğru." }, { text: "Hiç risk alınmamalı.", correct: false, feedback: "Yanlış." }] }
+                },
+                oldSchema: "Başarılı girişimciler okulu bıraktıysa bırakmak iyidir.",
+                recommendedUpdate: "Birkaç başarılı örnek, görünmeyen başarısızlar incelenmeden kural olamaz."
+            },
+            {
+                epoch: 3,
+                subtitle: 'Derinleştirme 2: Hâlâ Çalışan Öğretmenler',
+                promptHTML: `
+                    <p><strong>Vaka:</strong> 5 yıldır aynı okulda çalışan 30 öğretmene soruluyor: "Tükenmişlik yok." Yönetim raporu: <em>"Tükenmişlik %0."</em></p>
+                `,
+                groundTruth: `Tükenmişlik yaşayan öğretmenler zaten ayrılmış olabilir. Sadece kalanlara sorulursa sonuç yanıltıcı olur; bu da hayatta kalma yanlılığıdır.`,
+                rubricCriteria: [
+                    { id: 'c1', name: 'Ayrılan/istifa edenlerin eksik olduğunu belirtme', weight: 0.4, keywords: ['ayrılan', 'istifa', 'terk', 'giden', 'önceki'] },
+                    { id: 'c2', name: 'Sadece kalanlara bakma yanlılığı', weight: 0.35, keywords: ['kalan', 'sadece', 'hayatta kal', 'yanlı'] },
+                    { id: 'c3', name: '%0 sonucunun yanıltıcı olabileceği', weight: 0.25, keywords: ['%0', 'sıfır', 'yanıltıcı', 'sahte', 'gerçek değil'] }
+                ],
+                backpropSteps: {
+                    q3: { question: "Katman 3: 'Kurumda tükenmişlik oranı %0'dır' raporunun ana sorunu nedir?", options: [{ text: "Tükenip okuldan ayrılanlar anket dışında kalmış; bu yüzden %0 sonucu gerçeği yansıtmayabilir.", correct: true, feedback: "Doğru. Sadece kalanlara bakmak yanıltıcıdır." }, { text: "30 öğretmen az.", correct: false, feedback: "Asıl sorun bu değil." }] },
+                    q2: { question: "Katman 2: Kimler ankete girmemiş olabilir?", options: [{ text: "Tükenip istifa eden eski öğretmenler.", correct: true, feedback: "Doğru." }, { text: "Öğrenciler.", correct: false, feedback: "İlgisiz." }] },
+                    q1: { question: "Katman 1: Hangi sorun var?", options: [{ text: "Sadece sistemde kalanları herkes sanmak.", correct: true, feedback: "Doğru." }, { text: "Maaşlara bakmamak.", correct: false, feedback: "İlgisiz." }] },
+                    q0: { question: "Katman 0: Temel kural hangisi?", options: [{ text: "Ayrılanlar dahil edilmeden sonuç tamamlanmaz.", correct: true, feedback: "Doğru." }, { text: "Tüm okullarda mobbing vardır.", correct: false, feedback: "Bu genelleme yanlış." }] }
+                },
+                oldSchema: "Kalanlar mutluysa tükenmişlik yoktur.",
+                recommendedUpdate: "Sadece kalanları ölçmek yanlı sonuç verir; ayrılanlar da hesaba katılmalıdır."
+            }
+        ]
+    }
+};
+
+// Global App State
+const BASE_SCENARIO_KEYS = ['correlation', 'sampling', 'question_bias', 'survivorship'];
+let scenarioOrder = BASE_SCENARIO_KEYS.slice();
+let currentScenarioKey = BASE_SCENARIO_KEYS[0];
+let currentScenario = scenarios[currentScenarioKey];
+let currentEpochIndex = 0;
+let currentEpoch = 1;
+let currentPhase = 1;
+let sessionLogs = [];
+let returnViewAfterResearcher = 'consent';
+let researcherToken = sessionStorage.getItem('researcher_token') || '';
+
+const ACTIVE_SESSION_KEY = 'research_active_session_v1';
+const PENDING_KEY = 'research_pending_sessions';
+let sessionActive = false;
+let surveySubmitted = false;
+let resumeState = null;
+
+function generateParticipantId() {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const values = new Uint32Array(6);
+    if (window.crypto && window.crypto.getRandomValues) {
+        window.crypto.getRandomValues(values);
+    } else {
+        for (let i = 0; i < values.length; i++) values[i] = Math.floor(Math.random() * 0xffffffff);
+    }
+    return 'OGR-' + Array.from(values, value => alphabet[value % alphabet.length]).join('');
+}
+
+function hashString(text) {
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+    return Math.abs(hash);
+}
+
+// Katılımcı bazında Latin kare (döngüsel kaydırma): vaka sırası dengelenir ve kaydedilir.
+function buildBalancedOrder(id) {
+    const rotation = hashString(id) % BASE_SCENARIO_KEYS.length;
+    return BASE_SCENARIO_KEYS.map((_, i) => BASE_SCENARIO_KEYS[(i + rotation) % BASE_SCENARIO_KEYS.length]);
+}
+
+function detectDeviceType() {
+    if (window.innerWidth < 768) return 'mobil';
+    if (window.innerWidth < 1024) return 'tablet';
+    return 'masaustu';
+}
+
+let participant = {
+    id: generateParticipantId(),
+    level: 'Doktora',
+    experience: 'Tez',
+    department: 'Eğitim Bilimleri / Sosyal Bilimler',
+    consent: true
+};
+
+let phaseStartTime = Date.now();
+let phase2StartTime = 0;
+let phaseDurations = { 1: 0, 2: 0, 3: 0, 4: 0 };
+let currentPreConfidence = 1;
+let currentMCE = 0;
+let currentDynamicLoss = 8.5;
+let currentLearnerOutput = '';
+let currentUpdatedRule = '';
+
+let backpropErrorCount = 0;
+let backpropLog = [];
+let dissonanceTimeSec = 0;
+
+// Kısa süre ölçümleri: her geri yayılım katmanı ve anket doldurma süresi.
+let bpLayerTimes = { 3: 0, 2: 0, 1: 0, 0: 0 };
+let bpLayerStartTime = 0;
+let surveyOpenedAt = 0;
+
+// Dikkat / telemetri: sekme değişimi ve gizli kalınan süre ayrı sütunlarda kaydedilir.
+let tabSwitchCount = 0;
+let hiddenTimeSec = 0;
+let hiddenStartedAt = 0;
+let deviceType = detectDeviceType();
+
+// Interactive Backpropagation State Tracker (Layers: 3 -> 2 -> 1 -> 0)
+let bpCurrentSolvedLayer = 4; // 4 means none solved yet
+
+// DOM Elements
+const viewConsent = document.getElementById('view-consent');
+const viewStudy = document.getElementById('view-study');
+const viewCompleted = document.getElementById('view-completed');
+const viewResearcher = document.getElementById('view-researcher');
+
+const formConsent = document.getElementById('form-participant-consent');
+const inputPartId = document.getElementById('input-part-id');
+const inputEduLevel = document.getElementById('input-edu-level');
+const inputDepartment = document.getElementById('input-department');
+const inputPriorExp = document.getElementById('input-prior-exp');
+
+const studyPartDisplay = document.getElementById('study-part-display');
+const globalEpochEl = document.getElementById('global-epoch');
+const scenarioPromptEl = document.getElementById('scenario-prompt-text');
+const confidenceRange = document.getElementById('confidence-range');
+const confidenceValDisplay = document.getElementById('confidence-val-display');
+const studentForwardInput = document.getElementById('student-forward-input');
+
+const phase1Card = document.getElementById('phase-1-card');
+const phase2Card = document.getElementById('phase-2-card');
+const phase3Card = document.getElementById('phase-3-card');
+const phase4Card = document.getElementById('phase-4-card');
+
+const stepTab1 = document.getElementById('step-tab-1');
+const stepTab2 = document.getElementById('step-tab-2');
+const stepTab3 = document.getElementById('step-tab-3');
+const stepTab4 = document.getElementById('step-tab-4');
+
+const lossUserOutputEl = document.getElementById('loss-user-output');
+const lossGroundTruthEl = document.getElementById('loss-ground-truth');
+const dispPreConfidence = document.getElementById('disp-pre-confidence');
+const dispActualLoss = document.getElementById('disp-actual-loss');
+const dispMceScore = document.getElementById('disp-mce-score');
+const rubricTableBody = document.getElementById('rubric-table-body');
+const rubricTotalAcc = document.getElementById('rubric-total-acc');
+
+const schemaOldTextEl = document.getElementById('schema-old-text');
+const schemaNewInputEl = document.getElementById('schema-new-input');
+const epochSuccessCard = document.getElementById('epoch-success-card');
+const epochSuccessTitle = document.getElementById('epoch-success-title');
+const epochSuccessDesc = document.getElementById('epoch-success-desc');
+const btnUpdateWeight = document.getElementById('btn-update-weight');
+const btnOpenSurvey = document.getElementById('btn-open-survey');
+const btnNextEpoch = document.getElementById('btn-next-epoch');
+const postConfidenceRange = document.getElementById('post-confidence-range');
+const postConfidenceValDisplay = document.getElementById('post-confidence-val-display');
+
+// Interactive Backpropagation DOM Elements
+const bpStep3 = document.getElementById('bp-step-3');
+const bpStep2 = document.getElementById('bp-step-2');
+const bpStep1 = document.getElementById('bp-step-1');
+const bpStep0 = document.getElementById('bp-step-0');
+const bpQ3Text = document.getElementById('bp-q3-text');
+const bpQ2Text = document.getElementById('bp-q2-text');
+const bpQ1Text = document.getElementById('bp-q1-text');
+const bpQ0Text = document.getElementById('bp-q0-text');
+const bpQ3Options = document.getElementById('bp-q3-options');
+const bpQ2Options = document.getElementById('bp-q2-options');
+const bpQ1Options = document.getElementById('bp-q1-options');
+const bpQ0Options = document.getElementById('bp-q0-options');
+const bpSuccessBanner = document.getElementById('bp-success-banner');
+const btnBackpropProceed = document.getElementById('btn-backprop-proceed');
+
+// Modals
+const modalLogin = document.getElementById('modal-login');
+const formLogin = document.getElementById('form-researcher-login');
+const inputAdminPass = document.getElementById('input-admin-pass');
+const modalSurvey = document.getElementById('modal-survey');
+const formSurvey = document.getElementById('form-survey');
+const surveyQualitative = document.getElementById('survey-qualitative');
+const surveyQualitativeBox = document.getElementById('survey-qualitative-box');
+
+const resumeBanner = document.getElementById('resume-banner');
+const resumeBannerDetail = document.getElementById('resume-banner-detail');
+const storageStatusBanner = document.getElementById('storage-status-banner');
+const sheetStatusText = document.getElementById('sheet-status-text');
+const completedPrivacyCode = document.getElementById('completed-privacy-code');
+const completedSyncNote = document.getElementById('completed-sync-note');
+
+// Researcher Dashboard Elements
+const statTotalParticipants = document.getElementById('stat-total-participants');
+const statTotalSessions = document.getElementById('stat-total-sessions');
+const statMeanLoss = document.getElementById('stat-mean-loss');
+const statMeanPaas = document.getElementById('stat-mean-paas');
+const statMeanMce = document.getElementById('stat-mean-mce');
+const adminLogBody = document.getElementById('admin-log-body');
+
+// Initialize
+document.addEventListener('DOMContentLoaded', () => {
+    inputPartId.value = participant.id;
+    bindAllEvents();
+    initializeSessionRecovery();
+    flushPendingQueue();
+    requestAnimationFrame(fitConsentToViewport);
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => fitConsentToViewport());
+    }
+    let consentFitTimer = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(consentFitTimer);
+        consentFitTimer = setTimeout(fitConsentToViewport, 120);
+    });
+});
+
+function switchView(viewName) {
+    viewConsent.classList.add('hidden');
+    viewStudy.classList.add('hidden');
+    if (viewCompleted) viewCompleted.classList.add('hidden');
+    viewResearcher.classList.add('hidden');
+
+    if (viewName === 'consent') {
+        viewConsent.classList.remove('hidden');
+        requestAnimationFrame(fitConsentToViewport);
+    } else if (viewName === 'study') {
+        viewStudy.classList.remove('hidden');
+        studyPartDisplay.textContent = participant.id;
+    } else if (viewName === 'completed') {
+        if (viewCompleted) viewCompleted.classList.remove('hidden');
+    } else if (viewName === 'researcher') {
+        viewResearcher.classList.remove('hidden');
+        updateResearcherDashboard();
+        updateStorageStatus();
+    }
+}
+
+function fitConsentToViewport() {
+    const view = document.getElementById('view-consent');
+    if (!view || view.classList.contains('hidden')) return;
+    const card = view.querySelector('.consent-paper-card:not(.hidden)');
+    if (!card) return;
+
+    view.style.zoom = '';
+    view.style.minHeight = '';
+    void view.offsetHeight;
+
+    const banner = document.getElementById('resume-banner');
+    const bannerVisible = banner && !banner.classList.contains('hidden');
+    const style = getComputedStyle(view);
+    const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+    const gap = parseFloat(style.rowGap || style.gap) || 0;
+    const naturalH = card.getBoundingClientRect().height
+        + (bannerVisible ? banner.getBoundingClientRect().height + gap : 0)
+        + padY;
+    const viewportH = document.documentElement.clientHeight || window.innerHeight;
+    if (!naturalH || naturalH <= viewportH) return;
+
+    const scale = Math.max(0.72, Math.min(1, (viewportH / naturalH) - 0.01));
+    view.style.zoom = String(scale);
+    view.style.minHeight = (100 / scale).toFixed(4) + 'vh';
+}
+
+function getConfidenceDescription(val) {
+    if (val <= 3) return 'Düşük Güven';
+    if (val <= 6) return 'Orta Güven';
+    if (val <= 8) return 'Oldukça Eminim';
+    return 'Kesinlikle Eminim';
+}
+
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function syncRibbonOrder() {
+    const ribbon = document.getElementById('scenario-progress-ribbon');
+    if (!ribbon) return;
+    scenarioOrder.forEach(key => {
+        const btn = ribbon.querySelector(`.ribbon-btn[data-scenario="${key}"]`);
+        if (!btn) return;
+        const strong = btn.querySelector('strong');
+        if (strong) strong.textContent = `Vaka ${scenarioOrder.indexOf(key) + 1}:`;
+        ribbon.appendChild(btn);
+    });
+}
+
+function isFinalEpoch() {
+    return currentEpochIndex === (currentScenario.epochs?.length || 1) - 1;
+}
+
+function htmlToText(html) {
+    const div = document.createElement('div');
+    div.innerHTML = html || '';
+    return normalizeTurkishForMatch(div.textContent || '');
+}
+
+function isGibberish(text) {
+    const normalized = normalizeTurkishForMatch(text);
+    const words = normalized.split(' ').filter(word => word.length > 1);
+    if (words.length < 3) return true;
+    const letters = normalized.replace(/ /g, '');
+    if (new Set(letters).size < 7) return true;
+    if (/(.)\1{3,}/.test(normalized)) return true;
+    return new Set(words).size < 2;
+}
+
+function isCopiedCase(text) {
+    const normalized = normalizeTurkishForMatch(text);
+    const promptText = htmlToText(currentScenario.epochs[currentEpochIndex]?.promptHTML);
+    if (!promptText || normalized.length < 20) return false;
+    if (normalized === promptText || promptText.includes(normalized) || normalized.includes(promptText)) return true;
+    const promptHead = promptText.slice(0, 60);
+    return promptHead.length > 30 && normalized.includes(promptHead);
+}
+
+function validateAcademicText(text, label, checkCopy = false) {
+    if (isGibberish(text)) {
+        alert(`${label} en az 3 anlamlı kelime içermelidir. Rastgele harf dizileri kabul edilmez.`);
+        return false;
+    }
+    if (checkCopy && isCopiedCase(text)) {
+        alert(`${label} vaka metninin kopyası olamaz. Kendi değerlendirmenizi cümlelerinizle yazınız.`);
+        return false;
+    }
+    return true;
+}
+
+function saveCheckpoint() {
+    if (!sessionActive) return;
+    try {
+        sessionStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify({
+            participant,
+            scenarioOrder,
+            scenarioKey: currentScenarioKey,
+            epochIndex: currentEpochIndex,
+            phase: currentPhase,
+            phaseDurations,
+            phaseElapsedSec: (Date.now() - phaseStartTime) / 1000,
+            learnerOutput: studentForwardInput.value,
+            preConfidence: confidenceRange.value,
+            updatedRule: schemaNewInputEl ? schemaNewInputEl.value : '',
+            dynamicLoss: currentDynamicLoss,
+            mceScore: currentMCE,
+            sessionLogs,
+            surveySubmitted,
+            tabSwitchCount,
+            hiddenTimeSec,
+            deviceType,
+            savedAt: Date.now()
+        }));
+    } catch (err) {
+        console.warn('Oturum kontrol noktası kaydedilemedi:', err);
+    }
+}
+
+function clearCheckpoint() {
+    try { sessionStorage.removeItem(ACTIVE_SESSION_KEY); } catch (err) {}
+}
+
+function hasResumableProgress(saved) {
+    if (!saved) return false;
+    if (Array.isArray(saved.sessionLogs) && saved.sessionLogs.length > 0) return true;
+    if ((saved.epochIndex || 0) > 0) return true;
+    if ((saved.phase || 1) > 1) return true;
+    return String(saved.learnerOutput || '').trim().length >= 20;
+}
+
+function initializeSessionRecovery() {
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(ACTIVE_SESSION_KEY) || 'null'); } catch (err) {}
+    if (!saved || !saved.savedAt || Date.now() - saved.savedAt > 7 * 24 * 60 * 60 * 1000) {
+        clearCheckpoint();
+        return;
+    }
+    if (!hasResumableProgress(saved)) {
+        clearCheckpoint();
+        return;
+    }
+
+    resumeState = saved;
+    participant = { ...participant, ...(saved.participant || {}) };
+    if (Array.isArray(saved.scenarioOrder) && saved.scenarioOrder.length === BASE_SCENARIO_KEYS.length) {
+        scenarioOrder = saved.scenarioOrder.slice();
+    }
+    sessionLogs = Array.isArray(saved.sessionLogs) ? saved.sessionLogs.slice() : [];
+    tabSwitchCount = saved.tabSwitchCount || 0;
+    hiddenTimeSec = saved.hiddenTimeSec || 0;
+
+    inputPartId.value = participant.id;
+    inputEduLevel.value = participant.level;
+    inputDepartment.value = participant.department;
+    inputPriorExp.value = participant.experience;
+
+    const scenIdx = scenarioOrder.indexOf(saved.scenarioKey);
+    resumeBannerDetail.textContent = `Vaka ${scenIdx + 1}, Döngü ${(saved.epochIndex || 0) + 1}, Aşama ${saved.phase}.`;
+    resumeBanner.classList.remove('hidden');
+    requestAnimationFrame(fitConsentToViewport);
+}
+
+function applyResume() {
+    if (!resumeState) return;
+    sessionActive = true;
+    resumeBanner.classList.add('hidden');
+    loadScenarioEpoch(resumeState.scenarioKey, resumeState.epochIndex || 0, resumeState);
+    switchView('study');
+    if (resumeState.surveySubmitted) {
+        alert('Bu döngünün anketi zaten kaydedildiği için bir sonraki döngüye geçiliyor.');
+        advanceToNext();
+    }
+}
+
+function discardResume() {
+    clearCheckpoint();
+    resumeState = null;
+    participant.id = generateParticipantId();
+    participant.level = 'Doktora';
+    participant.experience = 'Tez';
+    participant.department = 'Eğitim Bilimleri / Sosyal Bilimler';
+    scenarioOrder = BASE_SCENARIO_KEYS.slice();
+    sessionLogs = [];
+    tabSwitchCount = 0;
+    hiddenTimeSec = 0;
+    inputPartId.value = participant.id;
+    inputEduLevel.value = participant.level;
+    inputDepartment.value = participant.department;
+    inputPriorExp.value = participant.experience;
+    resumeBanner.classList.add('hidden');
+    requestAnimationFrame(fitConsentToViewport);
+}
+
+async function adminFetch(url, options = {}) {
+    const headers = Object.assign({}, options.headers || {}, { Authorization: `Bearer ${researcherToken}` });
+    const response = await fetch(url, { ...options, headers });
+    if (response.status === 401 || response.status === 403) {
+        researcherToken = '';
+        try { sessionStorage.removeItem('researcher_token'); } catch (err) {}
+    }
+    return response;
+}
+
+async function updateStorageStatus() {
+    if (!storageStatusBanner) return;
+    if (!researcherToken) {
+        storageStatusBanner.textContent = 'Araştırmacı oturumu doğrulanmadı; depolama durumu gösterilemiyor.';
+        return;
+    }
+    try {
+        const resp = await adminFetch('/api/storage_status');
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const status = await resp.json();
+        if (status.persistent) {
+            storageStatusBanner.classList.add('status-persistent');
+            storageStatusBanner.textContent = `✅ KALICI depolama aktif: ${status.dataDir} — Space yeniden başlasa da veriler korunur.`;
+        } else {
+            storageStatusBanner.classList.remove('status-persistent');
+            storageStatusBanner.textContent = `⚠️ GEÇİCİ depolama: ${status.dataDir} — /data yazılamıyor! Space güncellenirse veya yeniden başlarsa tüm veriler silinir. Lütfen HF Spaces > Storage/Volumes üzerinden bir bucket'ı /data yoluna bağlayınız.`;
+        }
+        if (sheetStatusText) {
+            sheetStatusText.textContent = status.sheetsConfigured
+                ? '✅ GOOGLE_SHEET_WEBHOOK_URL tanımlı; seanslar sunucudan E-Tabloya iletiliyor.'
+                : '⚠️ GOOGLE_SHEET_WEBHOOK_URL tanımlı değil; veriler yalnızca merkezi SQLite veritabanına yazılıyor.';
+        }
+    } catch (err) {
+        storageStatusBanner.classList.remove('status-persistent');
+        storageStatusBanner.textContent = 'Depolama durumu sunucudan alınamadı: ' + err.message;
+    }
+}
+
+function getPendingSessions() {
+    try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '[]'); } catch (err) { return []; }
+}
+
+async function postSessionWithRetry(payload) {
+    const delaysMs = [0, 500, 1200];
+    let lastError = 'Bilinmeyen hata';
+    for (let attempt = 0; attempt < delaysMs.length; attempt++) {
+        if (delaysMs[attempt]) await new Promise(resolve => setTimeout(resolve, delaysMs[attempt]));
+        try {
+            const response = await fetch('/api/submit_session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (!response.ok) {
+                const body = await response.json().catch(() => ({}));
+                lastError = body.detail || `HTTP ${response.status}`;
+                console.warn(`Sunucu kaydı başarısız (deneme ${attempt + 1}/3):`, lastError);
+                continue;
+            }
+            return { ok: true, data: await response.json().catch(() => ({})) };
+        } catch (err) {
+            lastError = err && err.message ? err.message : String(err);
+            console.warn(`Sunucu kaydı başarısız (deneme ${attempt + 1}/3):`, lastError);
+        }
+    }
+    return { ok: false, error: lastError };
+}
+
+async function flushPendingQueue() {
+    const pending = getPendingSessions();
+    if (!pending.length) return;
+    const remaining = [];
+    for (const entry of pending) {
+        const result = await postSessionWithRetry(entry);
+        if (!result.ok) remaining.push(entry);
+    }
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify(remaining)); } catch (err) {}
+    if (!remaining.length) console.log('Bekleyen seans kayıtları kontrol edildi (tekrar gönderim gerekmedi veya tamamlandı).');
+}
+
+function updateScenarioRibbonUI(activeKey) {
+    const activeIdx = scenarioOrder.indexOf(activeKey);
+    document.querySelectorAll('#scenario-progress-ribbon .ribbon-btn').forEach(btn => {
+        const key = btn.getAttribute('data-scenario');
+        const idx = scenarioOrder.indexOf(key);
+        const iconEl = btn.querySelector('.ribbon-status-icon');
+        btn.classList.remove('active', 'completed', 'locked-case');
+        if (idx < activeIdx) {
+            btn.classList.add('completed');
+            if (iconEl) iconEl.textContent = '✓';
+        } else if (idx === activeIdx) {
+            btn.classList.add('active');
+            if (iconEl) iconEl.textContent = '●';
+        } else {
+            btn.classList.add('locked-case');
+            if (iconEl) iconEl.textContent = '🔒';
+        }
+    });
+}
+
+function resetSurveyModal() {
+    surveyOpenedAt = 0;
+    document.querySelectorAll('input[name="paas_effort"]').forEach(el => { el.checked = false; });
+    document.querySelectorAll('input[name="clarity"]').forEach(el => { el.checked = false; });
+    if (surveyQualitative) surveyQualitative.value = '';
+    if (surveyQualitativeBox) surveyQualitativeBox.classList.toggle('hidden', !isFinalEpoch());
+    if (surveyQualitative) surveyQualitative.required = isFinalEpoch();
+}
+
+function recordPhaseDuration(phaseNumber) {
+    const duration = (Date.now() - phaseStartTime) / 1000;
+    phaseDurations[phaseNumber] = (phaseDurations[phaseNumber] || 0) + duration;
+    phaseStartTime = Date.now();
+}
+
+function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
+    currentScenarioKey = scenarioKey;
+    const scenObj = scenarios[scenarioKey];
+    if (!scenObj) return;
+
+    currentScenario = scenObj;
+    currentEpochIndex = epochIdx;
+    syncRibbonOrder();
+    updateScenarioRibbonUI(scenarioKey);
+    
+    const availableEpochs = scenObj.epochs || [];
+    const maxEpochs = availableEpochs.length || 3;
+    const epochData = availableEpochs[epochIdx] || availableEpochs[0];
+    
+    currentEpoch = epochData.epoch || (epochIdx + 1);
+    const scenIdx = scenarioOrder.indexOf(scenarioKey);
+    globalEpochEl.textContent = `Vaka ${scenIdx + 1}/4 • Döngü ${currentEpoch}/${maxEpochs}`;
+
+    currentPhase = 1;
+    surveySubmitted = false;
+    phaseDurations = { 1: 0, 2: 0, 3: 0, 4: 0 };
+    phaseStartTime = Date.now();
+    backpropErrorCount = 0;
+    backpropLog = [];
+    dissonanceTimeSec = 0;
+    bpLayerTimes = { 3: 0, 2: 0, 1: 0, 0: 0 };
+    bpLayerStartTime = 0;
+    
+    updatePhaseUI(1);
+    
+    let subtitleBadge = epochData.subtitle ? `<div style="display:inline-block; font-size:0.75rem; font-weight:700; background:#e0e7ff; color:var(--academic-navy); padding:2px 8px; border-radius:4px; margin-bottom:10px;">VAKA ${scenIdx + 1} • DÖNGÜ ${currentEpoch} / ${maxEpochs}: ${epochData.subtitle}</div>` : '';
+    scenarioPromptEl.innerHTML = subtitleBadge + epochData.promptHTML;
+    
+    studentForwardInput.value = '';
+    currentPreConfidence = 1;
+    confidenceRange.value = 1;
+    confidenceValDisplay.textContent = '1 / 10 (Düşük Güven)';
+    if (schemaNewInputEl) {
+        schemaNewInputEl.value = '';
+        schemaNewInputEl.disabled = false;
+    }
+    if (postConfidenceRange && postConfidenceValDisplay) {
+        postConfidenceRange.value = 1;
+        postConfidenceRange.disabled = false;
+        postConfidenceValDisplay.textContent = '1 / 10 (Düşük Güven)';
+    }
+    resetSurveyModal();
+
+    if (resumeOpts) {
+        const previousDurations = resumeOpts.phaseDurations || {};
+        if (resumeOpts.phase === 1) {
+            studentForwardInput.value = resumeOpts.learnerOutput || '';
+            currentPreConfidence = parseInt(resumeOpts.preConfidence) || 1;
+            confidenceRange.value = currentPreConfidence;
+            confidenceValDisplay.textContent = `${currentPreConfidence} / 10 (${getConfidenceDescription(currentPreConfidence)})`;
+            phaseDurations = { 1: previousDurations[1] || 0, 2: 0, 3: 0, 4: 0 };
+            phaseStartTime = Date.now() - ((resumeOpts.phaseElapsedSec || 0) * 1000);
+        } else {
+            phaseDurations = { 1: previousDurations[1] || 0, 2: 0, 3: 0, 4: 0 };
+            phaseStartTime = Date.now();
+            const notice = document.createElement('div');
+            notice.className = 'resume-notice';
+            notice.textContent = 'Ara aşamaların (2–4) ayrıntılı durumu geri yüklenemediği için bu döngüye 1. aşamadan devam ediyorsunuz. Daha önce sunucuya kaydedilen seans verileriniz korunmuştur.';
+            scenarioPromptEl.insertBefore(notice, scenarioPromptEl.firstChild);
+        }
+    }
+    saveCheckpoint();
+}
+
+function normalizeTurkishForMatch(text) {
+    return String(text || '')
+        .toLocaleLowerCase('tr-TR')
+        .replace(/[’‘'""“”.,;:()!?/\\-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function evaluateRubricLoss(userText, criteriaList) {
+    if (!criteriaList || criteriaList.length === 0) {
+        return { loss: 8.5, accuracy: 0.15, details: [] };
+    }
+
+    const lowerText = normalizeTurkishForMatch(userText);
+    let totalScore = 0;
+    let details = [];
+
+    criteriaList.forEach(crit => {
+        let matched = false;
+        if (crit.keywords && crit.keywords.length > 0) {
+            matched = crit.keywords.some(kw => lowerText.includes(normalizeTurkishForMatch(kw)));
+        }
+        
+        const earnedScore = matched ? crit.weight : 0;
+        totalScore += earnedScore;
+
+        details.push({
+            id: crit.id,
+            name: crit.name,
+            weight: crit.weight,
+            matched: matched,
+            earned: earnedScore
+        });
+    });
+
+    const accuracy = Math.min(1, totalScore);
+    let calculatedLoss = 10 * (1 - accuracy);
+    calculatedLoss = Math.max(0.5, Math.min(9.5, calculatedLoss)).toFixed(1);
+
+    return {
+        loss: parseFloat(calculatedLoss),
+        accuracy: accuracy,
+        details: details
+    };
+}
+
+// -----------------------------------------------------------------------------
+// Interactive Backpropagation Setup & Diagnostic Logic
+// -----------------------------------------------------------------------------
+function shuffleArray(arr) {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+}
+
+function setupInteractiveBackprop() {
+    const epochData = currentScenario.epochs[currentEpochIndex] || currentScenario.epochs[0];
+    const steps = epochData.backpropSteps;
+    if (!steps) return;
+
+    bpCurrentSolvedLayer = 4;
+    bpLayerTimes = { 3: 0, 2: 0, 1: 0, 0: 0 };
+    bpLayerStartTime = Date.now();
+    bpSuccessBanner.classList.add('hidden');
+    btnBackpropProceed.disabled = true;
+    btnBackpropProceed.classList.add('disabled-btn');
+    btnBackpropProceed.textContent = "Tüm Katmanları Teşhis Ediniz ➔";
+
+    const shuffledSteps = {
+        q3: steps.q3 ? { ...steps.q3, options: shuffleArray(steps.q3.options) } : null,
+        q2: steps.q2 ? { ...steps.q2, options: shuffleArray(steps.q2.options) } : null,
+        q1: steps.q1 ? { ...steps.q1, options: shuffleArray(steps.q1.options) } : null,
+        q0: steps.q0 ? { ...steps.q0, options: shuffleArray(steps.q0.options) } : null
+    };
+
+    // Prevent all 4 layers from landing on option A (index 0) simultaneously
+    const keys = ['q3', 'q2', 'q1', 'q0'];
+    const allZero = keys.every(k => shuffledSteps[k] && shuffledSteps[k].options[0]?.correct === true);
+    if (allZero) {
+        const flipKey = keys[Math.floor(Math.random() * keys.length)];
+        const opts = shuffledSteps[flipKey].options;
+        if (opts.length > 1) {
+            [opts[0], opts[1]] = [opts[1], opts[0]];
+        }
+    }
+
+    // Setup Layer 3
+    setupLayerStep(3, bpStep3, bpQ3Text, bpQ3Options, shuffledSteps.q3);
+    // Setup Layer 2 (locked)
+    setupLayerStep(2, bpStep2, bpQ2Text, bpQ2Options, shuffledSteps.q2);
+    // Setup Layer 1 (locked)
+    setupLayerStep(1, bpStep1, bpQ1Text, bpQ1Options, shuffledSteps.q1);
+    // Setup Layer 0 (locked)
+    setupLayerStep(0, bpStep0, bpQ0Text, bpQ0Options, shuffledSteps.q0);
+
+    // Initial state: Layer 3 is active, others locked
+    setStepState(bpStep3, 'active');
+    setStepState(bpStep2, 'locked');
+    setStepState(bpStep1, 'locked');
+    setStepState(bpStep0, 'locked');
+}
+
+function setupLayerStep(layerNum, stepCardEl, qTextEl, qOptionsEl, stepData) {
+    if (!stepData) return;
+    qTextEl.textContent = stepData.question;
+    qOptionsEl.innerHTML = '';
+
+    stepData.options.forEach((opt, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'bp-option-btn';
+        btn.innerHTML = `<span style="font-family:'JetBrains Mono',monospace; font-weight:700;">[${String.fromCharCode(65 + idx)}]</span> ${opt.text}`;
+        
+        btn.addEventListener('click', () => {
+            if (opt.correct) {
+                bpLayerTimes[layerNum] = parseFloat(((Date.now() - bpLayerStartTime) / 1000).toFixed(1));
+                bpLayerStartTime = Date.now();
+                backpropLog.push('L' + layerNum + '_correct');
+                btn.classList.remove('opt-wrong');
+                btn.classList.add('opt-correct');
+                // Disable all buttons in this layer
+                qOptionsEl.querySelectorAll('.bp-option-btn').forEach(b => b.disabled = true);
+                onLayerSolved(layerNum);
+            } else {
+                backpropLog.push('L' + layerNum + '_wrong');
+                backpropErrorCount++;
+                btn.classList.add('opt-wrong');
+                alert(`⚠️ Metodolojik İtiraz:\n\n${opt.feedback}\n\nLütfen tekrar düşününüz.`);
+            }
+        });
+        qOptionsEl.appendChild(btn);
+    });
+}
+
+function setStepState(cardEl, state) {
+    cardEl.classList.remove('active-step', 'completed-step', 'locked');
+    if (state === 'active') {
+        cardEl.classList.add('active-step');
+    } else if (state === 'completed') {
+        cardEl.classList.add('completed-step');
+    } else if (state === 'locked') {
+        cardEl.classList.add('locked');
+    }
+}
+
+function onLayerSolved(layerNum) {
+    if (layerNum === 3) {
+        setStepState(bpStep3, 'completed');
+        setStepState(bpStep2, 'active');
+        bpStep2.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (layerNum === 2) {
+        setStepState(bpStep2, 'completed');
+        setStepState(bpStep1, 'active');
+        bpStep1.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (layerNum === 1) {
+        setStepState(bpStep1, 'completed');
+        setStepState(bpStep0, 'active');
+        bpStep0.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (layerNum === 0) {
+        setStepState(bpStep0, 'completed');
+        bpSuccessBanner.classList.remove('hidden');
+        btnBackpropProceed.disabled = false;
+        btnBackpropProceed.classList.remove('disabled-btn');
+        btnBackpropProceed.textContent = "Kök Yanılgıyı Teşhis Ettim ➔ İlkeyi Güncelle";
+        bpSuccessBanner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+}
+
+function bindAllEvents() {
+    // 1. Consent Form Submission & Decline
+    formConsent.addEventListener('submit', (e) => {
+        e.preventDefault();
+        participant.id = inputPartId.value.trim().toUpperCase() || generateParticipantId();
+        participant.level = inputEduLevel.value;
+        participant.department = inputDepartment.value.trim();
+        participant.experience = inputPriorExp.value;
+        inputPartId.value = participant.id;
+
+        scenarioOrder = buildBalancedOrder(participant.id);
+        sessionActive = true;
+        tabSwitchCount = 0;
+        hiddenTimeSec = 0;
+        hiddenStartedAt = document.visibilityState === 'hidden' ? Date.now() : 0;
+        resumeBanner.classList.add('hidden');
+
+        loadScenarioEpoch(scenarioOrder[0], 0);
+        switchView('study');
+    });
+
+    const consentCardMain = document.getElementById('consent-card-main');
+    const consentCardDeclined = document.getElementById('consent-card-declined');
+    const btnDeclineConsent = document.getElementById('btn-decline-consent');
+    const btnReturnConsent = document.getElementById('btn-return-consent');
+
+    if (btnDeclineConsent) {
+        btnDeclineConsent.addEventListener('click', () => {
+            if (consentCardMain && consentCardDeclined) {
+                consentCardMain.classList.add('hidden');
+                consentCardDeclined.classList.remove('hidden');
+            }
+            try { window.close(); } catch (err) {}
+        });
+    }
+
+    if (btnReturnConsent) {
+        btnReturnConsent.addEventListener('click', () => {
+            if (consentCardMain && consentCardDeclined) {
+                consentCardDeclined.classList.add('hidden');
+                consentCardMain.classList.remove('hidden');
+            }
+        });
+    }
+
+    // 2. Araştırmacı girişi gizli: Alt+Shift+A veya ?researcher=1 ile açılır; şifre yine zorunlu.
+    const openLoginFrom = (sourceView) => {
+        returnViewAfterResearcher = sourceView;
+        modalLogin.classList.remove('hidden');
+        inputAdminPass.value = '';
+        inputAdminPass.focus();
+    };
+    const openResearcherAccess = () => {
+        const source = !viewStudy.classList.contains('hidden') ? 'study'
+            : (viewCompleted && !viewCompleted.classList.contains('hidden')) ? 'completed'
+            : 'consent';
+        openLoginFrom(source);
+    };
+    document.addEventListener('keydown', (e) => {
+        if (e.altKey && e.shiftKey && (e.key === 'A' || e.key === 'a')) {
+            e.preventDefault();
+            openResearcherAccess();
+        }
+    });
+    if (new URLSearchParams(window.location.search).get('researcher') === '1') {
+        openResearcherAccess();
+    }
+
+    document.getElementById('btn-cancel-login').addEventListener('click', () => {
+        modalLogin.classList.add('hidden');
+    });
+
+    // 3. Authenticate Researcher Login (şifre yalnızca sunucudaki HF Secret ile doğrulanır)
+    formLogin.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const pass = inputAdminPass.value.trim();
+        try {
+            const resp = await fetch('/api/admin/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: pass })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) throw new Error(data.detail || 'Giriş başarısız.');
+            researcherToken = data.token;
+            sessionStorage.setItem('researcher_token', researcherToken);
+            inputAdminPass.value = '';
+            modalLogin.classList.add('hidden');
+            try {
+                const url = new URL(window.location.href);
+                if (url.searchParams.has('researcher')) {
+                    url.searchParams.delete('researcher');
+                    history.replaceState({}, '', url);
+                }
+            } catch (err) {}
+            switchView('researcher');
+        } catch (err) {
+            alert('❌ ' + err.message);
+            inputAdminPass.value = '';
+            inputAdminPass.focus();
+        }
+    });
+
+    document.getElementById('btn-close-researcher-panel').addEventListener('click', () => {
+        switchView(returnViewAfterResearcher || 'consent');
+    });
+
+    // 3b. Google Sheets testi artık sunucu üzerinden yapılır (webhook URL yalnızca HF Secret'ta)
+    const btnTestSheet = document.getElementById('btn-test-sheet-url');
+    if (btnTestSheet) {
+        btnTestSheet.addEventListener('click', async () => {
+            try {
+                const resp = await adminFetch('/api/admin/test_sheet', { method: 'POST' });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw new Error(data.detail || 'Test gönderilemedi.');
+                alert('✓ ' + data.message);
+            } catch (err) {
+                alert('❌ ' + err.message);
+            }
+        });
+    }
+
+    // 4. Confidence Sliders
+    confidenceRange.addEventListener('input', (e) => {
+        const val = parseInt(e.target.value);
+        currentPreConfidence = val;
+        confidenceValDisplay.textContent = `${val} / 10 (${getConfidenceDescription(val)})`;
+    });
+
+    if (postConfidenceRange && postConfidenceValDisplay) {
+        postConfidenceRange.addEventListener('input', (e) => {
+            const val = parseInt(e.target.value);
+            postConfidenceValDisplay.textContent = `${val} / 10 (${getConfidenceDescription(val)})`;
+        });
+    }
+
+    // 5. Sequential Case Progression (No manual jumping between scenarios)
+    // Ribbon items act purely as progress indicators.
+
+    // 6. Phase 1 -> Phase 2 (Forward Submission)
+    document.getElementById('btn-forward-submit').addEventListener('click', () => {
+        const rawAnswer = studentForwardInput.value.trim();
+        if (!validateAcademicText(rawAnswer, 'İlk yanıtınız', true)) {
+            studentForwardInput.focus();
+            return;
+        }
+
+        recordPhaseDuration(1);
+        currentLearnerOutput = rawAnswer;
+        currentPreConfidence = parseInt(confidenceRange.value) || 1;
+        
+        const epochData = currentScenario.epochs[currentEpochIndex] || currentScenario.epochs[0];
+        
+        lossUserOutputEl.textContent = currentLearnerOutput;
+        lossGroundTruthEl.textContent = epochData.groundTruth;
+        
+        const evalResult = evaluateRubricLoss(currentLearnerOutput, epochData.rubricCriteria);
+        currentDynamicLoss = evalResult.loss;
+        
+        rubricTableBody.innerHTML = '';
+        evalResult.details.forEach(item => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td><code>${item.id}</code></td>
+                <td><strong>${item.name}</strong></td>
+                <td>${(item.weight * 100).toFixed(0)}%</td>
+                <td>
+                    <span class="rubric-status-badge ${item.matched ? 'rubric-matched' : 'rubric-missing'}">
+                        ${item.matched ? '✓ Mevcut' : '✗ Eksik'}
+                    </span>
+                </td>
+                <td><strong>${(item.earned * 10).toFixed(1)} / ${(item.weight * 10).toFixed(1)}</strong></td>
+            `;
+            rubricTableBody.appendChild(tr);
+        });
+
+        rubricTotalAcc.textContent = `Doğruluk: %${(evalResult.accuracy * 100).toFixed(0)} | Kayıp: ${currentDynamicLoss}/10`;
+
+        const accuracyEquivalent = (evalResult.accuracy * 10).toFixed(1);
+        currentMCE = Math.abs(currentPreConfidence - accuracyEquivalent).toFixed(1);
+        
+        dispPreConfidence.textContent = `${currentPreConfidence} / 10`;
+        dispActualLoss.textContent = `${currentDynamicLoss} / 10`;
+        
+        let mceTag = 'Dengeli';
+        if (currentPreConfidence > parseFloat(accuracyEquivalent) + 2) mceTag = 'Aşırı Özgüven Sapması';
+        else if (currentPreConfidence < parseFloat(accuracyEquivalent) - 2) mceTag = 'Aşırı Çekingenlik';
+        dispMceScore.textContent = `${currentMCE} (${mceTag})`;
+        
+        phase2StartTime = Date.now();
+        updatePhaseUI(2);
+        saveCheckpoint();
+    });
+
+    // 7. Phase 2 -> Phase 3 (Initiates Interactive Backprop)
+    document.getElementById('btn-loss-proceed').addEventListener('click', () => {
+        recordPhaseDuration(2);
+        setupInteractiveBackprop();
+        dissonanceTimeSec = (Date.now() - phase2StartTime) / 1000;
+        updatePhaseUI(3);
+        saveCheckpoint();
+    });
+
+    // 8. Phase 3 -> Phase 4
+    btnBackpropProceed.addEventListener('click', () => {
+        recordPhaseDuration(3);
+        const epochData = currentScenario.epochs[currentEpochIndex] || currentScenario.epochs[0];
+        schemaOldTextEl.textContent = epochData.oldSchema;
+        schemaNewInputEl.value = '';
+        schemaNewInputEl.disabled = false;
+        if (postConfidenceRange && postConfidenceValDisplay) {
+            postConfidenceRange.value = 1;
+            postConfidenceRange.disabled = false;
+            postConfidenceValDisplay.textContent = '1 / 10 (Düşük Güven)';
+        }
+        epochSuccessCard.classList.add('hidden');
+        btnNextEpoch.classList.add('hidden');
+        btnOpenSurvey.classList.add('hidden');
+        btnUpdateWeight.classList.remove('hidden');
+        updatePhaseUI(4);
+        saveCheckpoint();
+    });
+
+    // 9. Phase 4: Save Weight Update
+    btnUpdateWeight.addEventListener('click', () => {
+        const typedRule = schemaNewInputEl.value.trim();
+        if (!validateAcademicText(typedRule, 'Güncellediğiniz metodolojik ilke', true)) {
+            schemaNewInputEl.focus();
+            return;
+        }
+
+        recordPhaseDuration(4);
+        currentUpdatedRule = typedRule;
+
+        // Lock Phase 4 inputs so participant cannot alter them after saving
+        schemaNewInputEl.disabled = true;
+        if (postConfidenceRange) postConfidenceRange.disabled = true;
+        
+        epochSuccessCard.classList.remove('hidden');
+        btnUpdateWeight.classList.add('hidden');
+        btnOpenSurvey.classList.remove('hidden');
+        /* btnNextEpoch shown after survey */
+
+        const maxEpochs = currentScenario.epochs.length;
+        const currentScenIdx = scenarioOrder.indexOf(currentScenarioKey);
+        const hasNextScenario = currentScenIdx + 1 < scenarioOrder.length;
+
+        if (currentEpochIndex + 1 < maxEpochs) {
+            epochSuccessTitle.textContent = `✓ Döngü ${currentEpoch} Başarıyla Tamamlandı!`;
+            epochSuccessDesc.textContent = `Zihninizdeki epistemik kural başarıyla güncellendi. Şimdi anketi doldurarak bir sonraki derinleştirme döngüsüne (Döngü ${currentEpoch + 1}) geçebilirsiniz.`;
+            btnNextEpoch.textContent = `Sonraki Derinleştirme Döngüsüne Geç (Döngü ${currentEpoch + 1} / ${maxEpochs}) ➔`;
+        } else if (hasNextScenario) {
+            epochSuccessTitle.textContent = `✓ Vaka ${currentScenIdx + 1} (${maxEpochs}/${maxEpochs} Döngü) Tamamlandı!`;
+            epochSuccessDesc.textContent = `"${currentScenario.topic}" konusundaki tüm döngüleri başarıyla tamamladınız. Anketi doldurduktan sonra otomatik olarak Vaka ${currentScenIdx + 2}'ye geçeceksiniz.`;
+            btnNextEpoch.textContent = `Sonraki Vakaya Geç (Vaka ${currentScenIdx + 2} / ${scenarioOrder.length}) ➔`;
+        } else {
+            epochSuccessTitle.textContent = `🏆 Tebrikler! Tüm Vakalar ve Döngüler Tamamlandı!`;
+            epochSuccessDesc.textContent = `Araştırmadaki 4 vakanın tamamını başarıyla bitirdiniz. Anketi doldurduktan sonra çalışma özetinizi görüntüleyebilirsiniz.`;
+            btnNextEpoch.textContent = `Araştırmayı Tamamla ve Özeti Görüntüle ➔`;
+        }
+        
+        setTimeout(() => {
+            modalSurvey.classList.remove('hidden');
+            if (!surveyOpenedAt) surveyOpenedAt = Date.now();
+        }, 400);
+    });
+
+    btnOpenSurvey.addEventListener('click', () => {
+        modalSurvey.classList.remove('hidden');
+        if (!surveyOpenedAt) surveyOpenedAt = Date.now();
+    });
+
+    // 10. Paas Survey Form Submit (3 denemeli sunucu kaydı + yerel yedek kuyruğu)
+    formSurvey.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const paasChecked = document.querySelector('input[name="paas_effort"]:checked');
+        const clarityChecked = document.querySelector('input[name="clarity"]:checked');
+        const needsQualitative = isFinalEpoch();
+        const qualText = surveyQualitative.value.trim();
+
+        if (!paasChecked) {
+            alert('Lütfen 1. soruda harcadığınız zihinsel çaba düzeyini seçiniz.');
+            return;
+        }
+        if (!clarityChecked) {
+            alert('Lütfen 2. soruda epistemik kök neden farkındalığı düzeyini seçiniz.');
+            return;
+        }
+        if (needsQualitative) {
+            if (qualText.length < 10 || isGibberish(qualText)) {
+                alert('Lütfen 3. soruda en az 3 anlamlı kelime ile görüşünüzü yazınız.');
+                surveyQualitative.focus();
+                return;
+            }
+        }
+
+        const paasEffort = parseInt(paasChecked.value);
+        const epistemicClarity = parseInt(clarityChecked.value);
+
+        const totalDurationSec = parseFloat((
+            phaseDurations[1] + phaseDurations[2] + phaseDurations[3] + phaseDurations[4]
+        ).toFixed(1));
+
+        const clientRecordId = `${participant.id}:${currentScenarioKey}:${currentEpoch}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+        const logEntry = {
+            clientRecordId,
+            participantId: participant.id,
+            educationLevel: participant.level,
+            priorExperience: participant.experience,
+            department: participant.department,
+            scenarioId: currentScenario.id,
+            topic: `${currentScenario.topic} (Döngü ${currentEpoch}/3)`,
+            epoch: currentEpoch,
+            timePhase1: parseFloat(phaseDurations[1].toFixed(1)),
+            timePhase2: parseFloat(phaseDurations[2].toFixed(1)),
+            timePhase3: parseFloat(phaseDurations[3].toFixed(1)),
+            timePhase4: parseFloat(phaseDurations[4].toFixed(1)),
+            totalTimeSec: totalDurationSec,
+            preConfidence: parseFloat(currentPreConfidence),
+            lossScore: parseFloat(currentDynamicLoss),
+            mceScore: parseFloat(currentMCE),
+            paasEffort: paasEffort,
+            epistemicClarity: epistemicClarity,
+            learnerOutput: currentLearnerOutput,
+            rootLayer: "Katman 0: Kök Epistemik Ön Kabul (w₀)",
+            updatedRule: currentUpdatedRule,
+            qualitativeFeedback: needsQualitative ? qualText : '',
+            timestamp: new Date().toISOString(),
+            postConfidence: parseFloat(postConfidenceRange.value || 1),
+            dissonanceTimeSec: dissonanceTimeSec,
+            backpropErrors: backpropErrorCount,
+            backpropLog: JSON.stringify(backpropLog),
+            bpTimeL3: bpLayerTimes[3],
+            bpTimeL2: bpLayerTimes[2],
+            bpTimeL1: bpLayerTimes[1],
+            bpTimeL0: bpLayerTimes[0],
+            surveyDurationSec: surveyOpenedAt ? parseFloat(((Date.now() - surveyOpenedAt) / 1000).toFixed(1)) : 0,
+            tabSwitches: tabSwitchCount,
+            hiddenTimeSec: parseFloat(hiddenTimeSec.toFixed(1)),
+            deviceType: deviceType,
+            scenarioOrder: scenarioOrder.join(',')
+        };
+
+        // 1. Yerel önbellek (her koşulda)
+        sessionLogs.unshift(logEntry);
+        try {
+            const existing = JSON.parse(localStorage.getItem('research_local_sessions') || '[]');
+            existing.unshift(logEntry);
+            localStorage.setItem('research_local_sessions', JSON.stringify(existing));
+        } catch(err) {}
+
+        // 2. Google Sheets aktarımı artık app.py üzerinden yapılıyor (tarayıcıda URL yok).
+
+        // 3. Sunucu kaydı — 3 deneme; başarısızsa yerel yedek kuyruğuna alınır.
+        const result = await postSessionWithRetry(logEntry);
+        if (!result.ok) {
+            try {
+                const queued = getPendingSessions();
+                const exists = queued.some(item => item && item.clientRecordId === logEntry.clientRecordId);
+                if (!exists) {
+                    queued.push(logEntry);
+                    localStorage.setItem(PENDING_KEY, JSON.stringify(queued));
+                }
+            } catch (err) {
+                console.error('Yedek kuyruğa yazılamadı:', err);
+            }
+        }
+        surveySubmitted = true;
+        saveCheckpoint();
+
+        resetSurveyModal();
+        modalSurvey.classList.add('hidden');
+        btnOpenSurvey.classList.add('hidden');
+        btnNextEpoch.classList.remove('hidden');
+
+        if (result.ok) {
+            if (result.data && result.data.deduplicated) {
+                alert(`✓ Bu seans kaydı sunucuda zaten mevcut görünüyor; mükerrer kayıt oluşturulmadı (sunucu saati: ${result.data.serverTimestamp || '-'}).`);
+            } else {
+                alert(`✓ Teşekkürler! Seans veriniz merkezi veri tabanına kaydedildi (sunucu saati: ${result.data.serverTimestamp || '-'}).`);
+            }
+        } else {
+            alert(`⚠ Kayıt şu anda sunucuya iletilemedi (${result.error || 'bağlantı hatası'}). Veriniz bu tarayıcıda yedeklendi; bağlantı/Space yeniden kullanılabilir olduğunda otomatik gönderilecek. Lütfen sayfayı kapatmayınız.`);
+        }
+    });
+
+    // 11. Next Epoch / Next Scenario / Completion Flow
+    btnNextEpoch.addEventListener('click', advanceToNext);
+
+    // 12. Export and Reset Actions
+    document.getElementById('btn-export-csv-top').addEventListener('click', exportToCSV);
+    document.getElementById('btn-export-json-top').addEventListener('click', exportToJSON);
+    document.getElementById('btn-clear-all-data').addEventListener('click', async () => {
+        if (confirm("UYARI: Buluttaki ve yereldeki TÜM veriler silinecek! İşleme devam edilsin mi?")) {
+            const pass = prompt("Tüm veritabanını KALICI OLARAK silmek için araştırmacı şifrenizi giriniz:");
+            if (!pass) return;
+            try {
+                const response = await adminFetch('/api/admin/clear_data', { method: 'DELETE' });
+                if (response.ok) {
+                    sessionLogs = [];
+                    localStorage.removeItem('research_local_sessions');
+                    localStorage.removeItem(PENDING_KEY);
+                    await updateResearcherDashboard();
+                    alert("Tüm veriler başarıyla silindi.");
+                } else {
+                    const data = await response.json().catch(() => ({}));
+                    alert("Hata: " + (data.detail || "Yetki veya sunucu hatası!"));
+                }
+            } catch(e) {
+                console.error('Silme hatası:', e);
+                alert("Sunucuya bağlanılamadı.");
+            }
+        }
+    });
+
+    // 13. Oturum kurtarma ve sayfa koruma
+    const btnResume = document.getElementById('btn-resume-session');
+    if (btnResume) btnResume.addEventListener('click', applyResume);
+    const btnDiscard = document.getElementById('btn-discard-session');
+    if (btnDiscard) btnDiscard.addEventListener('click', discardResume);
+
+    document.addEventListener('visibilitychange', () => {
+        if (!sessionActive) return;
+        if (document.visibilityState === 'hidden') {
+            hiddenStartedAt = Date.now();
+            tabSwitchCount += 1;
+        } else if (hiddenStartedAt) {
+            hiddenTimeSec += (Date.now() - hiddenStartedAt) / 1000;
+            hiddenStartedAt = 0;
+        }
+        saveCheckpoint();
+    });
+
+    window.addEventListener('beforeunload', (event) => {
+        if (!sessionActive) return;
+        saveCheckpoint();
+        event.preventDefault();
+        event.returnValue = '';
+    });
+
+    window.addEventListener('online', () => { flushPendingQueue(); });
+}
+
+function advanceToNext() {
+    const nextIndex = currentEpochIndex + 1;
+    if (nextIndex < currentScenario.epochs.length) {
+        loadScenarioEpoch(currentScenarioKey, nextIndex);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+    }
+
+    const currentScenIdx = scenarioOrder.indexOf(currentScenarioKey);
+    if (currentScenIdx + 1 < scenarioOrder.length) {
+        loadScenarioEpoch(scenarioOrder[currentScenIdx + 1], 0);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+    }
+
+    clearCheckpoint();
+    sessionActive = false;
+    renderCompletedSummary();
+    switchView('completed');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    flushPendingQueue().then(renderCompletedSummary);
+}
+
+function renderCompletedSummary() {
+    const partEl = document.getElementById('completed-part-id');
+    const countEl = document.getElementById('completed-count');
+    const timeEl = document.getElementById('completed-total-time');
+    const listEl = document.getElementById('completed-responses-list');
+
+    if (partEl) partEl.textContent = participant.id;
+    if (completedPrivacyCode) completedPrivacyCode.textContent = participant.id;
+    const chronological = [...sessionLogs].reverse();
+    if (countEl) countEl.textContent = `${chronological.length} / 12`;
+
+    const totalSec = chronological.reduce((sum, item) => sum + (parseFloat(item.totalTimeSec) || 0), 0);
+    if (timeEl) timeEl.textContent = `${totalSec.toFixed(1)} sn`;
+
+    const pendingCount = getPendingSessions().length;
+    if (completedSyncNote) {
+        completedSyncNote.classList.toggle('hidden', pendingCount === 0);
+        if (pendingCount > 0) {
+            completedSyncNote.textContent = `Bilgi: ${pendingCount} seans kaydı bu tarayıcıda yedekte ve henüz sunucuya iletilemedi. Bu hata değil; Space uyandığında/bağlantı geldiğinde otomatik gönderilecek. Sayfayı kapatmayın.`;
+        }
+    }
+
+    if (!listEl) return;
+    listEl.innerHTML = '';
+
+    if (chronological.length === 0) {
+        listEl.innerHTML = '<p>Kayıtlı yanıt bulunamadı.</p>';
+        return;
+    }
+
+    chronological.forEach((item, idx) => {
+        const div = document.createElement('div');
+        div.className = 'completed-response-item';
+        div.innerHTML = `
+            <div class="completed-response-head">
+                <strong>${idx + 1}. ${escapeHtml(item.topic)}</strong>
+                <span class="completed-response-metrics">
+                    Ön-Güven: ${escapeHtml(item.preConfidence)}/10 | Son-Güven: ${escapeHtml(item.postConfidence)}/10 | Kayıp: ${escapeHtml(item.lossScore)}/10 | Paas Çaba: ${escapeHtml(item.paasEffort)}/9 | Süre: ${escapeHtml(item.totalTimeSec)}s
+                </span>
+            </div>
+            <div class="completed-response-body">
+                <p><strong>İlk Yanıtınız:</strong> ${escapeHtml(item.learnerOutput)}</p>
+                <p><strong>Güncellediğiniz Metodolojik İlke:</strong> ${escapeHtml(item.updatedRule)}</p>
+                ${item.qualitativeFeedback ? `<p><strong>Nitel Değerlendirmeniz:</strong> ${escapeHtml(item.qualitativeFeedback)}</p>` : ''}
+            </div>
+        `;
+        listEl.appendChild(div);
+    });
+}
+
+function updatePhaseUI(phase) {
+    currentPhase = phase;
+    
+    phase1Card.classList.add('hidden');
+    phase2Card.classList.add('hidden');
+    phase3Card.classList.add('hidden');
+    phase4Card.classList.add('hidden');
+    
+    [stepTab1, stepTab2, stepTab3, stepTab4].forEach((tab, index) => {
+        tab.classList.remove('active');
+        if (index + 1 < phase) {
+            tab.classList.add('completed');
+        } else {
+            tab.classList.remove('completed');
+        }
+    });
+
+    if (phase === 1) {
+        phase1Card.classList.remove('hidden');
+        stepTab1.classList.add('active');
+    } else if (phase === 2) {
+        phase2Card.classList.remove('hidden');
+        stepTab2.classList.add('active');
+    } else if (phase === 3) {
+        phase3Card.classList.remove('hidden');
+        stepTab3.classList.add('active');
+    } else if (phase === 4) {
+        phase4Card.classList.remove('hidden');
+        stepTab4.classList.add('active');
+    }
+}
+
+const CHART_NS = 'http://www.w3.org/2000/svg';
+const CHART_W = 320;
+const CHART_H = 170;
+const CHART_PAD = { left: 34, right: 8, top: 10, bottom: 26 };
+
+function svgEl(tag, attrs = {}, text = null) {
+    const node = document.createElementNS(CHART_NS, tag);
+    Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, value));
+    if (text != null) node.textContent = text;
+    return node;
+}
+
+function mountChart(hostId, points, draw) {
+    const host = document.getElementById(hostId);
+    if (!host) return;
+    host.innerHTML = '';
+    if (!points.length) {
+        const empty = document.createElement('div');
+        empty.className = 'chart-empty';
+        empty.textContent = 'Henüz veri yok.';
+        host.appendChild(empty);
+        return;
+    }
+    const svg = svgEl('svg', { viewBox: `0 0 ${CHART_W} ${CHART_H}`, preserveAspectRatio: 'xMidYMid meet' });
+    draw(svg);
+    host.appendChild(svg);
+}
+
+function chartAxes(svg, xTicks, yTicks) {
+    const x0 = CHART_PAD.left;
+    const x1 = CHART_W - CHART_PAD.right;
+    const y0 = CHART_PAD.top;
+    const y1 = CHART_H - CHART_PAD.bottom;
+    svg.appendChild(svgEl('line', { x1: x0, y1: y1, x2: x1, y2: y1, stroke: '#cbd5e1' }));
+    svg.appendChild(svgEl('line', { x1: x0, y1: y0, x2: x0, y2: y1, stroke: '#cbd5e1' }));
+    xTicks.forEach(tick => {
+        const x = x0 + tick.pos * (x1 - x0);
+        svg.appendChild(svgEl('line', { x1: x, y1: y1, x2: x, y2: y1 + 3, stroke: '#94a3b8' }));
+        svg.appendChild(svgEl('text', { x: x, y: y1 + 15, 'font-size': 9, 'text-anchor': 'middle', fill: '#64748b' }, tick.label));
+    });
+    yTicks.forEach(tick => {
+        const y = y1 - tick.pos * (y1 - y0);
+        svg.appendChild(svgEl('line', { x1: x0 - 3, y1: y, x2: x0, y2: y, stroke: '#94a3b8' }));
+        svg.appendChild(svgEl('text', { x: x0 - 5, y: y + 3, 'font-size': 9, 'text-anchor': 'end', fill: '#64748b' }, tick.label));
+    });
+    return { x0, x1, y0, y1 };
+}
+
+function renderAnalytics(records) {
+    // 1. PAAS dağılımı
+    const bins = Array(9).fill(0);
+    records.forEach(r => {
+        const value = parseInt(r.paasEffort);
+        if (value >= 1 && value <= 9) bins[value - 1]++;
+    });
+    mountChart('chart-paas', records, svg => {
+        const max = Math.max(1, ...bins);
+        const p = chartAxes(svg,
+            bins.map((_, i) => ({ pos: (i + 0.5) / 9, label: String(i + 1) })),
+            [{ pos: 0, label: '0' }, { pos: 1, label: String(max) }]);
+        const barWidth = (p.x1 - p.x0) / 9 * 0.65;
+        bins.forEach((count, i) => {
+            const x = p.x0 + (i + 0.5) / 9 * (p.x1 - p.x0) - barWidth / 2;
+            const height = count / max * (p.y1 - p.y0);
+            svg.appendChild(svgEl('rect', { x: x, y: p.y1 - height, width: barWidth, height: height, fill: '#3b82f6', rx: 2 }));
+            if (count) svg.appendChild(svgEl('text', { x: x + barWidth / 2, y: p.y1 - height - 2, 'font-size': 9, 'text-anchor': 'middle', fill: '#1e40af' }, String(count)));
+        });
+    });
+
+    // 2. Ön güven ↔ rubrik doğruluğu (kesikli çizgi = ideal kalibrasyon)
+    const calibration = records
+        .filter(r => r.preConfidence != null && r.lossScore != null)
+        .map(r => ({
+            x: Math.max(1, Math.min(10, parseFloat(r.preConfidence) || 1)),
+            y: Math.max(0, Math.min(1, 1 - (parseFloat(r.lossScore) || 0) / 10))
+        }));
+    mountChart('chart-calibration', calibration, svg => {
+        const p = chartAxes(svg,
+            [1, 4, 7, 10].map(v => ({ pos: (v - 1) / 9, label: String(v) })),
+            [0, 0.5, 1].map(v => ({ pos: v, label: v.toFixed(1) })));
+        svg.appendChild(svgEl('line', { x1: p.x0, y1: p.y1, x2: p.x1, y2: p.y0, stroke: '#94a3b8', 'stroke-dasharray': '4 3' }));
+        calibration.forEach(point => {
+            const x = p.x0 + (point.x - 1) / 9 * (p.x1 - p.x0);
+            const y = p.y1 - point.y * (p.y1 - p.y0);
+            svg.appendChild(svgEl('circle', { cx: x, cy: y, r: 3, fill: '#6366f1', opacity: 0.75 }));
+        });
+    });
+
+    // 3. Döngü bazında ortalama kayıp
+    const byEpoch = {};
+    records.forEach(r => {
+        const epoch = parseInt(r.epoch);
+        if (!epoch || r.lossScore == null) return;
+        (byEpoch[epoch] = byEpoch[epoch] || []).push(parseFloat(r.lossScore));
+    });
+    const epochs = Object.keys(byEpoch).map(Number).sort((a, b) => a - b);
+    mountChart('chart-loss', epochs, svg => {
+        const positions = epochs.map((_, i) => epochs.length === 1 ? 0.5 : i / (epochs.length - 1));
+        const p = chartAxes(svg,
+            epochs.map((e, i) => ({ pos: positions[i], label: 'D' + e })),
+            [0, 5, 10].map(v => ({ pos: v / 10, label: String(v) })));
+        const points = epochs.map((e, i) => ({
+            x: p.x0 + positions[i] * (p.x1 - p.x0),
+            y: p.y1 - Math.max(0, Math.min(10, byEpoch[e].reduce((a, b) => a + b, 0) / byEpoch[e].length)) / 10 * (p.y1 - p.y0),
+            label: (byEpoch[e].reduce((a, b) => a + b, 0) / byEpoch[e].length).toFixed(1)
+        }));
+        svg.appendChild(svgEl('polyline', { points: points.map(pt => `${pt.x},${pt.y}`).join(' '), fill: 'none', stroke: '#0ea5e9', 'stroke-width': 2 }));
+        points.forEach(pt => {
+            svg.appendChild(svgEl('circle', { cx: pt.x, cy: pt.y, r: 3, fill: '#0ea5e9' }));
+            svg.appendChild(svgEl('text', { x: pt.x, y: pt.y - 6, 'font-size': 9, 'text-anchor': 'middle', fill: '#0369a1' }, pt.label));
+        });
+    });
+
+    // 4. Vaka bazında ortalama doğruluk (1 - kayıp/10)
+    const scenarioKeyOrder = ['correlation', 'sampling', 'question_bias', 'survivorship'];
+    const byScenario = {};
+    records.forEach(r => {
+        const key = r.scenarioId || 'diger';
+        if (r.lossScore == null) return;
+        (byScenario[key] = byScenario[key] || []).push(Math.max(0, Math.min(1, 1 - parseFloat(r.lossScore) / 10)));
+    });
+    const scenarioKeys = Object.keys(byScenario).sort((a, b) => {
+        const ai = scenarioKeyOrder.indexOf(a);
+        const bi = scenarioKeyOrder.indexOf(b);
+        return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+    });
+    mountChart('chart-scenario', scenarioKeys, svg => {
+        const p = chartAxes(svg,
+            scenarioKeys.map((_, i) => ({ pos: (i + 0.5) / scenarioKeys.length, label: 'V' + (i + 1) })),
+            [0, 0.5, 1].map(v => ({ pos: v, label: v.toFixed(1) })));
+        const barWidth = (p.x1 - p.x0) / scenarioKeys.length * 0.6;
+        scenarioKeys.forEach((key, i) => {
+            const values = byScenario[key];
+            const mean = values.reduce((a, b) => a + b, 0) / values.length;
+            const x = p.x0 + (i + 0.5) / scenarioKeys.length * (p.x1 - p.x0) - barWidth / 2;
+            const height = mean * (p.y1 - p.y0);
+            svg.appendChild(svgEl('rect', { x: x, y: p.y1 - height, width: barWidth, height: height, fill: '#10b981', rx: 2 }));
+            svg.appendChild(svgEl('text', { x: x + barWidth / 2, y: p.y1 - height - 2, 'font-size': 9, 'text-anchor': 'middle', fill: '#047857' }, mean.toFixed(2)));
+        });
+    });
+}
+
+async function updateResearcherDashboard() {
+    let allRecords = [...sessionLogs];
+
+    // Try to fetch all central server records if available
+    try {
+        const resp = await adminFetch('/api/admin/sessions');
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        allRecords = data.records || [];
+    } catch(err) {
+        // Fallback to local storage if API is not running
+        try {
+            const cached = JSON.parse(localStorage.getItem('research_local_sessions') || '[]');
+            if (cached.length > allRecords.length) allRecords = cached;
+        } catch(e) {}
+    }
+
+    renderAnalytics(allRecords);
+
+    const totalSessions = allRecords.length;
+    const uniqueParticipants = new Set(allRecords.map(l => l.participantId));
+    if (participant.id && totalSessions > 0) uniqueParticipants.add(participant.id);
+
+    statTotalParticipants.textContent = uniqueParticipants.size;
+    statTotalSessions.textContent = totalSessions;
+
+    if (totalSessions > 0) {
+        const avgLoss = (allRecords.reduce((a, b) => a + (parseFloat(b.lossScore) || 0), 0) / totalSessions).toFixed(1);
+        const avgPaas = (allRecords.reduce((a, b) => a + (parseFloat(b.paasEffort) || 0), 0) / totalSessions).toFixed(1);
+        const avgMce = (allRecords.reduce((a, b) => a + (parseFloat(b.mceScore) || 0), 0) / totalSessions).toFixed(1);
+
+        statMeanLoss.textContent = `${avgLoss} / 10`;
+        statMeanPaas.textContent = `${avgPaas} / 9`;
+        statMeanMce.textContent = `${avgMce}`;
+    } else {
+        statMeanLoss.textContent = '-';
+        statMeanPaas.textContent = '-';
+        statMeanMce.textContent = '-';
+    }
+
+    adminLogBody.innerHTML = '';
+    if (allRecords.length === 0) {
+        adminLogBody.innerHTML = `<tr><td colspan="23" style="text-align:center; padding:24px; color:var(--text-muted);">Henüz kayıtlı bir seans bulunmuyor.</td></tr>`;
+        return;
+    }
+
+    allRecords.forEach(log => {
+        const tr = document.createElement('tr');
+        const dtStr = log.timestamp ? new Date(log.timestamp).toLocaleString('tr-TR') : '-';
+        tr.innerHTML = `
+            <td><small>${escapeHtml(dtStr)}</small></td>
+            <td><small>${escapeHtml(log.serverTimestamp ? new Date(log.serverTimestamp).toLocaleString('tr-TR') : '-')}</small></td>
+            <td><code>${escapeHtml(log.participantId)}</code></td>
+            <td>${escapeHtml(log.educationLevel)}</td>
+            <td>${escapeHtml(log.department || '-')}</td>
+            <td>${escapeHtml(log.priorExperience || '-')}</td>
+            <td><strong>${escapeHtml(log.topic)}</strong></td>
+            <td>#${escapeHtml(log.epoch)}</td>
+            <td>${escapeHtml(log.preConfidence)}/10</td>
+            <td>${log.postConfidence != null ? escapeHtml(log.postConfidence) + '/10' : '-'}</td>
+            <td><strong style="color:var(--error-red);">${escapeHtml(log.lossScore)}/10</strong></td>
+            <td>${escapeHtml(log.mceScore)}</td>
+            <td>${log.backpropErrors != null ? escapeHtml(log.backpropErrors) : '-'}</td>
+            <td><small>${log.bpTimeL0 != null ? escapeHtml([log.bpTimeL3, log.bpTimeL2, log.bpTimeL1, log.bpTimeL0].map(v => v ?? '-').join('/')) + ' | ' + escapeHtml(log.surveyDurationSec ?? '-') : '-'}</small></td>
+            <td>${escapeHtml(log.totalTimeSec)}s</td>
+            <td>${escapeHtml(log.deviceType || '-')}</td>
+            <td>${escapeHtml(log.tabSwitches ?? '-')}</td>
+            <td>${log.hiddenTimeSec != null ? escapeHtml(parseFloat(log.hiddenTimeSec).toFixed(1)) + 's' : '-'}</td>
+            <td><span class="rubric-status-badge rubric-matched">${escapeHtml(log.paasEffort)}/9</span></td>
+            <td>${escapeHtml(log.epistemicClarity)}/5</td>
+            <td style="font-size:0.75rem; max-width:220px;">${escapeHtml(log.learnerOutput || '-')}</td>
+            <td style="font-family:'JetBrains Mono',monospace; font-size:0.75rem; max-width:220px;">${escapeHtml(log.updatedRule || '-')}</td>
+            <td style="font-size:0.75rem; max-width:200px;">${escapeHtml(log.qualitativeFeedback || '-')}</td>
+        `;
+        adminLogBody.appendChild(tr);
+    });
+}
+
+async function exportToCSV() {
+    try {
+        const resp = await adminFetch('/api/admin/export_csv');
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const content = await resp.text();
+        downloadFile(content, `GeriYayilim_Master_Data_${Date.now()}.csv`, 'text/csv;charset=utf-8');
+        return;
+    } catch (err) {
+        alert('CSV indirilemedi: ' + err.message);
+    }
+}
+
+async function exportToJSON() {
+    try {
+        const resp = await adminFetch('/api/admin/export_json');
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const data = await resp.json();
+        downloadFile(JSON.stringify(data, null, 2), `Geri_Yayilim_Telemetri_Master_${Date.now()}.json`, 'application/json');
+        return;
+    } catch(err) {}
+
+    let allRecords = [...sessionLogs];
+    try {
+        const cached = JSON.parse(localStorage.getItem('research_local_sessions') || '[]');
+        if (cached.length > allRecords.length) allRecords = cached;
+    } catch(e) {}
+
+    if (allRecords.length === 0) {
+        alert("Dışa aktarılacak seans verisi bulunmuyor.");
+        return;
+    }
+
+    const data = {
+        studyMetadata: {
+            title: "Geri Yayılımlı Öğrenme Modeli Lisansüstü Araştırma Projesi",
+            version: "4.2",
+            exportDate: new Date().toISOString()
+        },
+        records: allRecords
+    };
+
+    downloadFile(JSON.stringify(data, null, 2), `Geri_Yayilim_Telemetri_Master_${Date.now()}.json`, 'application/json');
+}
+
+function downloadFile(content, fileName, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}

@@ -456,6 +456,10 @@ const ACTIVE_SESSION_KEY = 'research_active_session_v1';
 const PENDING_KEY = 'research_pending_sessions';
 let sessionActive = false;
 let surveySubmitted = false;
+let surveySubmitting = false;
+// Her katılım denemesine özgü kimlik: seans kayıt kimliğini (clientRecordId) belirler,
+// böylece aynı döngünün tekrar gönderimi sunucuda tek kayda indirgenir.
+let attemptId = '';
 let resumeState = null;
 
 function generateParticipantId() {
@@ -467,6 +471,10 @@ function generateParticipantId() {
         for (let i = 0; i < values.length; i++) values[i] = Math.floor(Math.random() * 0xffffffff);
     }
     return 'OGR-' + Array.from(values, value => alphabet[value % alphabet.length]).join('');
+}
+
+function generateAttemptId() {
+    return generateParticipantId().slice(4);
 }
 
 function hashString(text) {
@@ -495,7 +503,7 @@ let participant = {
     consent: true
 };
 
-let phaseStartTime = Date.now();
+let phaseStartTime = 0;
 let phase2StartTime = 0;
 let phaseDurations = { 1: 0, 2: 0, 3: 0, 4: 0 };
 let currentPreConfidence = 1;
@@ -513,11 +521,54 @@ let bpLayerTimes = { 3: 0, 2: 0, 1: 0, 0: 0 };
 let bpLayerStartTime = 0;
 let surveyOpenedAt = 0;
 
-// Dikkat / telemetri: sekme değişimi ve gizli kalınan süre ayrı sütunlarda kaydedilir.
+// Dikkat / telemetri (döngü bazında): sekme değişimi ve gizli kalınan süre ayrı sütunlarda kaydedilir.
 let tabSwitchCount = 0;
 let hiddenTimeSec = 0;
 let hiddenStartedAt = 0;
 let deviceType = detectDeviceType();
+
+// -----------------------------------------------------------------------------
+// Etkin süre saati: tüm aşama/katman/anket süreleri bu saatle ölçülür. Sekme gizliyken,
+// pencere odak dışındayken veya 5 dk hiç etkileşim (fare, klavye, dokunma, kaydırma)
+// yokken saat durur. Bu "uzakta" geçen süre döngü bazında away_time_sec olarak,
+// döngünün ham duvar saati süresi de wall_time_sec olarak ayrıca kaydedilir.
+// -----------------------------------------------------------------------------
+const IDLE_LIMIT_MS = 5 * 60 * 1000;
+const awayFlags = { hidden: document.visibilityState === 'hidden', blurred: false, idle: false };
+let awayStartedAt = 0;
+let awayTotalMs = 0;
+let epochAwaySec = 0;
+let epochWallStartedAt = Date.now();
+let lastInteractionAt = Date.now();
+
+function activeNow() {
+    const openAwayMs = awayStartedAt ? Date.now() - awayStartedAt : 0;
+    return Date.now() - awayTotalMs - openAwayMs;
+}
+
+function refreshAwayState() {
+    const away = awayFlags.hidden || awayFlags.blurred || awayFlags.idle;
+    if (away && !awayStartedAt) {
+        awayStartedAt = Date.now();
+    } else if (!away && awayStartedAt) {
+        const awayMs = Date.now() - awayStartedAt;
+        awayTotalMs += awayMs;
+        if (sessionActive) epochAwaySec += awayMs / 1000;
+        awayStartedAt = 0;
+    }
+}
+
+function markInteraction(endsBlur) {
+    lastInteractionAt = Date.now();
+    awayFlags.idle = false;
+    if (endsBlur) awayFlags.blurred = false;
+    refreshAwayState();
+}
+
+function currentEpochAwaySec() {
+    const openAwayMs = awayStartedAt ? Date.now() - awayStartedAt : 0;
+    return epochAwaySec + openAwayMs / 1000;
+}
 
 // Interactive Backpropagation State Tracker (Layers: 3 -> 2 -> 1 -> 0)
 let bpCurrentSolvedLayer = 4; // 4 means none solved yet
@@ -672,38 +723,204 @@ function isFinalEpoch() {
     return currentEpochIndex === (currentScenario.epochs?.length || 1) - 1;
 }
 
-function htmlToText(html) {
+// -----------------------------------------------------------------------------
+// Metin kalite denetimi
+// 1) Anlamlılık: rastgele klavye dizileri, sesli harfsiz/ünsüz yığını kelimeler ve
+//    "deneme/test" gibi dolgu kelimeler reddedilir; en az 2 tanınan Türkçe içerik
+//    kelimesi aranır (genel kök listesi + vaka metinlerinden türetilen kökler).
+// 2) Kopya: yanıttaki ardışık 3'lü kelime-kök gruplarının %60'ı ekranda gösterilen bir
+//    metinde (vaka, bilimsel standart, eski yanılgı, geri yayılım seçenekleri, kendi ilk
+//    yanıtı) birebir geçiyorsa kendi cümlesi sayılmaz.
+// -----------------------------------------------------------------------------
+const FUNCTION_WORDS = new Set([
+    'bu', 'şu', 'o', 'bir', 've', 'ile', 'ama', 'fakat', 'ancak', 'lakin', 'veya', 'ya', 'yada', 'de', 'da',
+    'ki', 'ne', 'mi', 'mı', 'mu', 'mü', 'için', 'gibi', 'kadar', 'göre', 'daha', 'en', 'çok', 'az', 'her',
+    'hiç', 'hem', 'ise', 'eğer', 'çünkü', 'yani', 'bile', 'diye', 'onlar', 'bunlar', 'bunu', 'buna', 'bunun',
+    'bundan', 'bunda', 'şunu', 'onu', 'ona', 'onun', 'ondan', 'ben', 'biz', 'sen', 'siz', 'evet', 'hayır',
+    'zaten', 'olarak', 'ayrıca', 'hatta', 'belki', 'kendi', 'bazı', 'tüm', 'bütün', 'şey', 'nasıl', 'hangi'
+]);
+// Bu kelimeler içerik sayılmaz; metnin üçte birinden fazlasını oluşturamaz.
+const FILLER_PREFIXES = ['denem', 'test', 'asd', 'qwe', 'lorem', 'ipsum', 'blabla', 'falan', 'filan', 'xyz', 'abc'];
+const CONTENT_STEMS = [
+    'araştır', 'çalış', 'öğren', 'öğret', 'okul', 'sınıf', 'ders', 'sınav', 'not', 'başar', 'bilim', 'bilgi',
+    'yöntem', 'metod', 'metot', 'model', 'kuram', 'teori', 'hipotez', 'varsay', 'kanıt', 'ispat', 'delil',
+    'veri', 'örnek', 'evren', 'nüfus', 'popül', 'temsil', 'genel', 'seçil', 'seçim', 'seç', 'taraf', 'yanlı',
+    'yanıl', 'hata', 'yanlış', 'doğru', 'sorun', 'problem', 'eksik', 'kusur', 'sonuç', 'bulgu', 'etki', 'etken',
+    'faktör', 'değiş', 'ilişk', 'bağlan', 'bağlant', 'korel', 'neden', 'nedensel', 'sebep', 'kontrol', 'deney',
+    'grup', 'karşı', 'kıyas', 'ölç', 'anket', 'soru', 'sor', 'cevap', 'yanıt', 'görüş', 'mülakat', 'gözlem',
+    'analiz', 'istatist', 'olasılık', 'oran', 'sayı', 'miktar', 'büyük', 'küçük', 'yüksek', 'düşük', 'art',
+    'azal', 'düş', 'yüksel', 'fark', 'benzer', 'aynı', 'başka', 'diğer', 'gizli', 'üçüncü', 'ikinci', 'birinci',
+    'tek', 'iki', 'üç', 'dört', 'beş', 'hepsi', 'herkes', 'kimse', 'kişi', 'insan', 'birey', 'katıl', 'gönüll',
+    'veli', 'aile', 'çocuk', 'yaş', 'cinsiyet', 'sosyal', 'medya', 'internet', 'dijital', 'platform', 'online',
+    'çevrim', 'uzaktan', 'eğitim', 'beceri', 'yetenek', 'motiv', 'istek', 'ilgi', 'çaba', 'emek', 'zaman',
+    'süre', 'saat', 'gün', 'yıl', 'uyku', 'uyu', 'stres', 'kaygı', 'sağlık', 'hasta', 'klinik', 'ilaç', 'takviye',
+    'plasebo', 'tedavi', 'iyileş', 'geliş', 'ilerle', 'perform', 'verim', 'etkin', 'yarar', 'fayda', 'zarar',
+    'risk', 'tehlike', 'güven', 'emin', 'kesin', 'belirsiz', 'olası', 'mümkün', 'gerek', 'lazım', 'şart',
+    'zorun', 'yeter', 'önem', 'temel', 'kök', 'ilke', 'kural', 'şema', 'inanç', 'düşün', 'fikir', 'algı', 'his',
+    'duygu', 'memnun', 'beğen', 'mutlu', 'tüken', 'istifa', 'ayrıl', 'kal', 'bırak', 'terk', 'devam', 'sür',
+    'başla', 'bitir', 'tamam', 'yap', 'edil', 'ede', 'eder', 'etm', 'ett', 'ola', 'olu', 'olm', 'old', 'olac',
+    'ols', 'gör', 'göster', 'belirt', 'açıkla', 'anla', 'bil', 'iste', 'söyle', 'demek', 'der', 'kullan',
+    'uygula', 'alın', 'alm', 'ver', 'getir', 'gel', 'git', 'bul', 'koy', 'kur', 'oluş', 'sağla', 'yol', 'yön',
+    'yönelt', 'ifade', 'cümle', 'kelime', 'terim', 'kavram', 'tanım', 'anlam', 'mantık', 'akıl', 'çıkar',
+    'yorum', 'karar', 'politika', 'öner', 'iddia', 'savun', 'rapor', 'makale', 'yazar', 'uzman', 'nesnel',
+    'öznel', 'objektif', 'sübjektif', 'geçer', 'tutar', 'sistem', 'süreç', 'durum', 'koşul', 'şekil', 'biçim',
+    'tür', 'çeşit', 'alan', 'konu', 'sorgu', 'eleştir', 'değer', 'dikkat', 'ihmal', 'göz', 'kaç', 'atla',
+    'unut', 'hesap', 'dahil', 'hariç', 'dışarı', 'dış', 'iç', 'kapsa', 'sınır', 'kısıt', 'engel', 'yüzde',
+    'ortalama', 'puan', 'skor', 'matemat', 'robot', 'atölye', 'hafta', 'seminer', 'lider', 'tablet', 'sokak',
+    'portal', 'video', 'satış', 'şirket', 'girişim', 'ünivers', 'doktora', 'lisans', 'kütüphane', 'sabah',
+    'ülke', 'toplum', 'halk', 'kurum', 'meslek', 'para', 'değil', 'var', 'yok', 'sadece', 'yalnız', 'iyi',
+    'kötü', 'yeni', 'eski', 'gerçek', 'asıl', 'ana', 'ilk', 'son', 'ön', 'arka', 'üst', 'alt', 'yer', 'baz',
+    'birlikte', 'beraber', 'ayrı', 'özel', 'özellik', 'nitel', 'nicel', 'tasarım', 'desen', 'boylamsal',
+    'kesitsel', 'rastgele', 'random', 'atama', 'müdahale', 'uygun', 'yeterli', 'zayıf', 'güçlü', 'doğrul',
+    'yanlışla', 'tahmin', 'beklenti', 'sapma', 'yanlılık', 'bias', 'hayatta', 'survivorship', 'confound',
+    'selection', 'leading', 'geri', 'yayılım', 'katman', 'teşhis', 'döngü', 'vaka', 'senaryo', 'teknik',
+    'geleneksel', 'bakış', 'açı', 'kafa', 'zihin', 'farkın', 'katkı', 'yardım', 'zor', 'kolay', 'net', 'açık',
+    'karmaşık', 'basit', 'derin', 'yüzey', 'dönüşüm', 'mekanizma', 'adım', 'aşama', 'süreklilik', 'tekrar'
+];
+
+let scenarioLexicon = null;
+
+function tokenizeTurkish(text) {
+    const raw = String(text || '')
+        .replace(/['’‘`´]\p{L}*/gu, '') // Türkiye'ye -> Türkiye
+        .match(/\p{L}+/gu) || [];
+    return raw.map(token => {
+        const word = token.toLocaleLowerCase('tr-TR')
+            .replace(/â/g, 'a').replace(/î/g, 'i').replace(/û/g, 'u');
+        const isAbbreviation = token.length >= 2 && token.length <= 6
+            && token === token.toLocaleUpperCase('tr-TR') && token !== word;
+        return { word, isAbbreviation };
+    }).filter(item => item.word.length >= 2);
+}
+
+function getLexicon() {
+    if (scenarioLexicon) return scenarioLexicon;
+    scenarioLexicon = new Set(CONTENT_STEMS);
+    const add = (text) => tokenizeTurkish(text).forEach(({ word }) => {
+        if (word.length < 3 || FUNCTION_WORDS.has(word)) return;
+        scenarioLexicon.add(word.length >= 5 ? word.slice(0, 5) : word);
+    });
     const div = document.createElement('div');
-    div.innerHTML = html || '';
-    return normalizeTurkishForMatch(div.textContent || '');
+    Object.values(scenarios).forEach(scen => {
+        add(scen.topic);
+        scen.epochs.forEach(ep => {
+            div.innerHTML = ep.promptHTML || '';
+            add(div.textContent);
+            [ep.groundTruth, ep.oldSchema, ep.recommendedUpdate, ep.subtitle].forEach(add);
+            (ep.rubricCriteria || []).forEach(c => { add(c.name); (c.keywords || []).forEach(add); });
+            Object.values(ep.backpropSteps || {}).forEach(step => {
+                add(step.question);
+                step.options.forEach(opt => { add(opt.text); add(opt.feedback); });
+            });
+        });
+    });
+    return scenarioLexicon;
 }
 
-function isGibberish(text) {
-    const normalized = normalizeTurkishForMatch(text);
-    const words = normalized.split(' ').filter(word => word.length > 1);
-    if (words.length < 3) return true;
-    const letters = normalized.replace(/ /g, '');
-    if (new Set(letters).size < 7) return true;
-    if (/(.)\1{3,}/.test(normalized)) return true;
-    return new Set(words).size < 2;
+function classifyWord(word) {
+    if (FUNCTION_WORDS.has(word)) return 'function';
+    if (FILLER_PREFIXES.some(prefix => word.startsWith(prefix))) return 'filler';
+    const lexicon = getLexicon();
+    if (lexicon.has(word)) return 'content';
+    // Kök ön ekiyle tanınsa bile Türkçe ses yapısına aykırı kelime (kalfdsjk) tanınmaz.
+    if (isImplausibleWord(word)) return 'implausible';
+    for (let k = Math.min(word.length, 8); k >= 3; k--) {
+        if (lexicon.has(word.slice(0, k))) return 'content';
+    }
+    return null;
 }
 
-function isCopiedCase(text) {
-    const normalized = normalizeTurkishForMatch(text);
-    const promptText = htmlToText(currentScenario.epochs[currentEpochIndex]?.promptHTML);
-    if (!promptText || normalized.length < 20) return false;
-    if (normalized === promptText || promptText.includes(normalized) || normalized.includes(promptText)) return true;
-    const promptHead = promptText.slice(0, 60);
-    return promptHead.length > 30 && normalized.includes(promptHead);
+function isImplausibleWord(word) {
+    if (!/[aeıioöuü]/.test(word)) return true;            // sesli harf yok (ktyjy, mhgmgh)
+    if (/[^aeıioöuü]{4,}/.test(word)) return true;        // 4+ ardışık ünsüz (psflaipfsf)
+    if (/[aeıioöuü]{3,}/.test(word)) return true;         // 3+ ardışık ünlü
+    if (/(.)\1\1/.test(word)) return true;                // aynı harf 3 kez üst üste
+    if (/(^|[^aeıioöuü])ğ/.test(word)) return true;       // ğ Türkçede yalnızca ünlüden sonra gelir
+    if (/[qwx]/.test(word)) return true;                  // Türk alfabesinde yok
+    if (/^(.{2,4})\1+$/.test(word)) return true;          // tekrar eden hece (dasdas, kjkj)
+    return false;
 }
 
-function validateAcademicText(text, label, checkCopy = false) {
-    if (isGibberish(text)) {
-        alert(`${label} en az 3 anlamlı kelime içermelidir. Rastgele harf dizileri kabul edilmez.`);
+// Metnin anlamlı Türkçe yanıt olup olmadığını değerlendirir.
+function assessTextQuality(text) {
+    const tokens = tokenizeTurkish(text);
+    if (tokens.length < 3 || new Set(tokens.map(t => t.word)).size < 3) return false;
+
+    let known = 0;
+    let filler = 0;
+    let implausible = 0;
+    let counted = 0;
+    const contentStems = new Set();
+    tokens.forEach(({ word, isAbbreviation }) => {
+        const kind = classifyWord(word);
+        if (kind === 'filler') { filler++; return; }
+        if (kind === 'function' || kind === 'content') {
+            known++;
+            counted++;
+            if (kind === 'content') contentStems.add(word.slice(0, 5));
+            return;
+        }
+        if (isAbbreviation) return; // RCT, SPSS gibi kısaltmalar nötr
+        counted++;
+        if (kind === 'implausible') implausible++;
+    });
+
+    if (filler * 3 >= tokens.length) return false;
+    if (implausible > Math.floor(tokens.length * 0.2)) return false;
+    if (contentStems.size < 2) return false;
+    return counted === 0 ? false : known / counted >= 0.5;
+}
+
+function stemSequence(text) {
+    return tokenizeTurkish(text).map(t => t.word.slice(0, 5));
+}
+
+function trigramSet(seq) {
+    const grams = new Set();
+    for (let i = 0; i + 3 <= seq.length; i++) grams.add(seq.slice(i, i + 3).join(' '));
+    return grams;
+}
+
+// Yanıttaki 3'lü kök gruplarının kaynakta birebir geçen oranı (0–1).
+function copiedFraction(answer, source) {
+    const answerGrams = trigramSet(stemSequence(answer));
+    if (!answerGrams.size) return 0;
+    const sourceGrams = trigramSet(stemSequence(source));
+    let hits = 0;
+    answerGrams.forEach(gram => { if (sourceGrams.has(gram)) hits++; });
+    return hits / answerGrams.size;
+}
+
+const COPY_THRESHOLD = 0.6;
+
+function findCopiedSource(text, sources) {
+    return sources.find(src => src.text && copiedFraction(text, src.text) >= COPY_THRESHOLD) || null;
+}
+
+function getCopySources(includeLaterPhases) {
+    const ep = currentScenario.epochs[currentEpochIndex] || currentScenario.epochs[0];
+    const div = document.createElement('div');
+    div.innerHTML = ep.promptHTML || '';
+    const sources = [{ label: 'vaka metninin', text: div.textContent }];
+    if (includeLaterPhases) {
+        sources.push({ label: '"Olması Gereken Bilimsel Standart" metninin', text: ep.groundTruth });
+        sources.push({ label: '"Eski Yanılgınız" ifadesinin', text: ep.oldSchema });
+        Object.values(ep.backpropSteps || {}).forEach(step => {
+            step.options.forEach(opt => sources.push({ label: 'geri yayılım seçeneklerinden birinin', text: opt.text }));
+        });
+        sources.push({ label: 'ilk yanıtınızın (Faz 1)', text: currentLearnerOutput });
+    }
+    return sources;
+}
+
+function validateAcademicText(text, label, copySources = []) {
+    if (!assessTextQuality(text)) {
+        alert(`${label} anlamlı Türkçe cümlelerle ve en az 3 kelimeyle yazılmalıdır.\n\nRastgele harf dizileri, "deneme/test" gibi dolgu kelimeler veya anlamsız kelime grupları kabul edilmez.`);
         return false;
     }
-    if (checkCopy && isCopiedCase(text)) {
-        alert(`${label} vaka metninin kopyası olamaz. Kendi değerlendirmenizi cümlelerinizle yazınız.`);
+    const copied = findCopiedSource(text, copySources);
+    if (copied) {
+        alert(`${label}, ${copied.label} kopyası ya da çok yakın bir tekrarı görünüyor.\n\nLütfen kendi düşüncenizi kendi cümlelerinizle yazınız.`);
         return false;
     }
     return true;
@@ -719,16 +936,23 @@ function saveCheckpoint() {
             epochIndex: currentEpochIndex,
             phase: currentPhase,
             phaseDurations,
-            phaseElapsedSec: (Date.now() - phaseStartTime) / 1000,
+            phaseElapsedSec: (activeNow() - phaseStartTime) / 1000,
             learnerOutput: studentForwardInput.value,
-            preConfidence: confidenceRange.value,
+            submittedAnswer: currentPhase >= 2 ? currentLearnerOutput : '',
+            preConfidence: currentPhase >= 2 ? currentPreConfidence : confidenceRange.value,
             updatedRule: schemaNewInputEl ? schemaNewInputEl.value : '',
             dynamicLoss: currentDynamicLoss,
             mceScore: currentMCE,
+            backpropErrorCount,
+            backpropLog,
+            dissonanceTimeSec,
             sessionLogs,
             surveySubmitted,
+            attemptId,
             tabSwitchCount,
             hiddenTimeSec,
+            epochAwaySec: currentEpochAwaySec(),
+            epochWallStartedAt,
             deviceType,
             savedAt: Date.now()
         }));
@@ -767,8 +991,7 @@ function initializeSessionRecovery() {
         scenarioOrder = saved.scenarioOrder.slice();
     }
     sessionLogs = Array.isArray(saved.sessionLogs) ? saved.sessionLogs.slice() : [];
-    tabSwitchCount = saved.tabSwitchCount || 0;
-    hiddenTimeSec = saved.hiddenTimeSec || 0;
+    attemptId = saved.attemptId || generateAttemptId();
 
     inputPartId.value = participant.id;
     inputEduLevel.value = participant.level;
@@ -783,6 +1006,7 @@ function initializeSessionRecovery() {
 function applyResume() {
     if (!resumeState) return;
     sessionActive = true;
+    markInteraction(true);
     resumeBanner.classList.add('hidden');
     loadScenarioEpoch(resumeState.scenarioKey, resumeState.epochIndex || 0, resumeState);
     switchView('study');
@@ -801,6 +1025,7 @@ function discardResume() {
     participant.department = 'Eğitim Bilimleri / Sosyal Bilimler';
     scenarioOrder = BASE_SCENARIO_KEYS.slice();
     sessionLogs = [];
+    attemptId = '';
     tabSwitchCount = 0;
     hiddenTimeSec = 0;
     inputPartId.value = participant.id;
@@ -857,11 +1082,15 @@ async function postSessionWithRetry(payload) {
     let lastError = 'Bilinmeyen hata';
     for (let attempt = 0; attempt < delaysMs.length; attempt++) {
         if (delaysMs[attempt]) await new Promise(resolve => setTimeout(resolve, delaysMs[attempt]));
+        // Yanıt vermeyen bağlantı formu süresiz bekletmesin diye her deneme 15 sn ile sınırlı.
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
         try {
             const response = await fetch('/api/submit_session', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
+                body: JSON.stringify(payload),
+                signal: controller.signal
             });
             if (!response.ok) {
                 const body = await response.json().catch(() => ({}));
@@ -871,8 +1100,11 @@ async function postSessionWithRetry(payload) {
             }
             return { ok: true, data: await response.json().catch(() => ({})) };
         } catch (err) {
-            lastError = err && err.message ? err.message : String(err);
+            lastError = err && err.name === 'AbortError' ? 'Sunucu 15 sn içinde yanıt vermedi'
+                : (err && err.message ? err.message : String(err));
             console.warn(`Sunucu kaydı başarısız (deneme ${attempt + 1}/3):`, lastError);
+        } finally {
+            clearTimeout(timer);
         }
     }
     return { ok: false, error: lastError };
@@ -881,13 +1113,17 @@ async function postSessionWithRetry(payload) {
 async function flushPendingQueue() {
     const pending = getPendingSessions();
     if (!pending.length) return;
-    const remaining = [];
+    const sentIds = new Set();
     for (const entry of pending) {
         const result = await postSessionWithRetry(entry);
-        if (!result.ok) remaining.push(entry);
+        if (result.ok) sentIds.add(entry.clientRecordId);
     }
-    try { localStorage.setItem(PENDING_KEY, JSON.stringify(remaining)); } catch (err) {}
-    if (!remaining.length) console.log('Bekleyen seans kayıtları kontrol edildi (tekrar gönderim gerekmedi veya tamamlandı).');
+    // Gönderim sürerken kuyruğa yeni kayıt eklenmiş olabilir: yalnızca gönderilenler çıkarılır.
+    try {
+        const remaining = getPendingSessions().filter(item => !sentIds.has(item && item.clientRecordId));
+        localStorage.setItem(PENDING_KEY, JSON.stringify(remaining));
+        if (!remaining.length) console.log('Bekleyen seans kayıtlarının tümü sunucuya iletildi.');
+    } catch (err) {}
 }
 
 function updateScenarioRibbonUI(activeKey) {
@@ -920,9 +1156,9 @@ function resetSurveyModal() {
 }
 
 function recordPhaseDuration(phaseNumber) {
-    const duration = (Date.now() - phaseStartTime) / 1000;
+    const duration = (activeNow() - phaseStartTime) / 1000;
     phaseDurations[phaseNumber] = (phaseDurations[phaseNumber] || 0) + duration;
-    phaseStartTime = Date.now();
+    phaseStartTime = activeNow();
 }
 
 function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
@@ -946,7 +1182,14 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
     currentPhase = 1;
     surveySubmitted = false;
     phaseDurations = { 1: 0, 2: 0, 3: 0, 4: 0 };
-    phaseStartTime = Date.now();
+    phaseStartTime = activeNow();
+    currentLearnerOutput = '';
+    currentUpdatedRule = '';
+    tabSwitchCount = 0;
+    hiddenTimeSec = 0;
+    hiddenStartedAt = document.visibilityState === 'hidden' ? Date.now() : 0;
+    epochAwaySec = 0;
+    epochWallStartedAt = Date.now();
     backpropErrorCount = 0;
     backpropLog = [];
     dissonanceTimeSec = 0;
@@ -975,21 +1218,41 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
 
     if (resumeOpts) {
         const previousDurations = resumeOpts.phaseDurations || {};
-        if (resumeOpts.phase === 1) {
+        tabSwitchCount = resumeOpts.tabSwitchCount || 0;
+        hiddenTimeSec = resumeOpts.hiddenTimeSec || 0;
+        epochAwaySec = resumeOpts.epochAwaySec || 0;
+        epochWallStartedAt = resumeOpts.epochWallStartedAt || Date.now();
+        currentPreConfidence = parseInt(resumeOpts.preConfidence) || 1;
+        confidenceRange.value = currentPreConfidence;
+        confidenceValDisplay.textContent = `${currentPreConfidence} / 10 (${getConfidenceDescription(currentPreConfidence)})`;
+        // Faz 1 yanıtı gönderilmişse katılımcı doğru yanıtı görmüştür: Faz 1'e geri dönülmez,
+        // gönderilen yanıt korunarak kalınan aşamadan devam edilir.
+        const resumedPhase = resumeOpts.submittedAnswer ? (resumeOpts.phase || 1) : 1;
+        if (resumedPhase === 1) {
             studentForwardInput.value = resumeOpts.learnerOutput || '';
-            currentPreConfidence = parseInt(resumeOpts.preConfidence) || 1;
-            confidenceRange.value = currentPreConfidence;
-            confidenceValDisplay.textContent = `${currentPreConfidence} / 10 (${getConfidenceDescription(currentPreConfidence)})`;
             phaseDurations = { 1: previousDurations[1] || 0, 2: 0, 3: 0, 4: 0 };
-            phaseStartTime = Date.now() - ((resumeOpts.phaseElapsedSec || 0) * 1000);
         } else {
-            phaseDurations = { 1: previousDurations[1] || 0, 2: 0, 3: 0, 4: 0 };
-            phaseStartTime = Date.now();
-            const notice = document.createElement('div');
-            notice.className = 'resume-notice';
-            notice.textContent = 'Ara aşamaların (2–4) ayrıntılı durumu geri yüklenemediği için bu döngüye 1. aşamadan devam ediyorsunuz. Daha önce sunucuya kaydedilen seans verileriniz korunmuştur.';
-            scenarioPromptEl.insertBefore(notice, scenarioPromptEl.firstChild);
+            phaseDurations = {
+                1: previousDurations[1] || 0, 2: previousDurations[2] || 0,
+                3: previousDurations[3] || 0, 4: previousDurations[4] || 0
+            };
+            currentLearnerOutput = resumeOpts.submittedAnswer;
+            studentForwardInput.value = currentLearnerOutput;
+            backpropErrorCount = resumeOpts.backpropErrorCount || 0;
+            backpropLog = (Array.isArray(resumeOpts.backpropLog) ? resumeOpts.backpropLog.slice() : [])
+                .concat(['RESUME_P' + resumedPhase]);
+            dissonanceTimeSec = resumeOpts.dissonanceTimeSec || 0;
+            showLossPhase();
+            if (resumedPhase >= 3) {
+                setupInteractiveBackprop();
+                updatePhaseUI(3);
+            }
+            if (resumedPhase >= 4) {
+                showSchemaPhase();
+                schemaNewInputEl.value = resumeOpts.updatedRule || '';
+            }
         }
+        phaseStartTime = activeNow() - ((resumeOpts.phaseElapsedSec || 0) * 1000);
     }
     saveCheckpoint();
 }
@@ -1059,7 +1322,7 @@ function setupInteractiveBackprop() {
 
     bpCurrentSolvedLayer = 4;
     bpLayerTimes = { 3: 0, 2: 0, 1: 0, 0: 0 };
-    bpLayerStartTime = Date.now();
+    bpLayerStartTime = activeNow();
     bpSuccessBanner.classList.add('hidden');
     btnBackpropProceed.disabled = true;
     btnBackpropProceed.classList.add('disabled-btn');
@@ -1112,8 +1375,8 @@ function setupLayerStep(layerNum, stepCardEl, qTextEl, qOptionsEl, stepData) {
         
         btn.addEventListener('click', () => {
             if (opt.correct) {
-                bpLayerTimes[layerNum] = parseFloat(((Date.now() - bpLayerStartTime) / 1000).toFixed(1));
-                bpLayerStartTime = Date.now();
+                bpLayerTimes[layerNum] = parseFloat(((activeNow() - bpLayerStartTime) / 1000).toFixed(1));
+                bpLayerStartTime = activeNow();
                 backpropLog.push('L' + layerNum + '_correct');
                 btn.classList.remove('opt-wrong');
                 btn.classList.add('opt-correct');
@@ -1165,6 +1428,67 @@ function onLayerSolved(layerNum) {
     }
 }
 
+// Faz 2 ekranı: Faz 1 yanıtının rubrik puanlaması ve kayıp/MCE gösterimi.
+function showLossPhase() {
+    const epochData = currentScenario.epochs[currentEpochIndex] || currentScenario.epochs[0];
+    lossUserOutputEl.textContent = currentLearnerOutput;
+    lossGroundTruthEl.textContent = epochData.groundTruth;
+    
+    const evalResult = evaluateRubricLoss(currentLearnerOutput, epochData.rubricCriteria);
+    currentDynamicLoss = evalResult.loss;
+    
+    rubricTableBody.innerHTML = '';
+    evalResult.details.forEach(item => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><code>${item.id}</code></td>
+            <td><strong>${item.name}</strong></td>
+            <td>${(item.weight * 100).toFixed(0)}%</td>
+            <td>
+                <span class="rubric-status-badge ${item.matched ? 'rubric-matched' : 'rubric-missing'}">
+                    ${item.matched ? '✓ Mevcut' : '✗ Eksik'}
+                </span>
+            </td>
+            <td><strong>${(item.earned * 10).toFixed(1)} / ${(item.weight * 10).toFixed(1)}</strong></td>
+        `;
+        rubricTableBody.appendChild(tr);
+    });
+
+    rubricTotalAcc.textContent = `Doğruluk: %${(evalResult.accuracy * 100).toFixed(0)} | Kayıp: ${currentDynamicLoss}/10`;
+
+    const accuracyEquivalent = (evalResult.accuracy * 10).toFixed(1);
+    currentMCE = Math.abs(currentPreConfidence - accuracyEquivalent).toFixed(1);
+    
+    dispPreConfidence.textContent = `${currentPreConfidence} / 10`;
+    dispActualLoss.textContent = `${currentDynamicLoss} / 10`;
+    
+    let mceTag = 'Dengeli';
+    if (currentPreConfidence > parseFloat(accuracyEquivalent) + 2) mceTag = 'Aşırı Özgüven Sapması';
+    else if (currentPreConfidence < parseFloat(accuracyEquivalent) - 2) mceTag = 'Aşırı Çekingenlik';
+    dispMceScore.textContent = `${currentMCE} (${mceTag})`;
+    
+    phase2StartTime = activeNow();
+    updatePhaseUI(2);
+}
+
+// Faz 4 ekranı: eski yanılgının gösterilmesi ve yeni ilke alanının hazırlanması.
+function showSchemaPhase() {
+    const epochData = currentScenario.epochs[currentEpochIndex] || currentScenario.epochs[0];
+    schemaOldTextEl.textContent = epochData.oldSchema;
+    schemaNewInputEl.value = '';
+    schemaNewInputEl.disabled = false;
+    if (postConfidenceRange && postConfidenceValDisplay) {
+        postConfidenceRange.value = 1;
+        postConfidenceRange.disabled = false;
+        postConfidenceValDisplay.textContent = '1 / 10 (Düşük Güven)';
+    }
+    epochSuccessCard.classList.add('hidden');
+    btnNextEpoch.classList.add('hidden');
+    btnOpenSurvey.classList.add('hidden');
+    btnUpdateWeight.classList.remove('hidden');
+    updatePhaseUI(4);
+}
+
 function bindAllEvents() {
     // 1. Consent Form Submission & Decline
     formConsent.addEventListener('submit', (e) => {
@@ -1176,10 +1500,9 @@ function bindAllEvents() {
         inputPartId.value = participant.id;
 
         scenarioOrder = buildBalancedOrder(participant.id);
+        attemptId = generateAttemptId();
         sessionActive = true;
-        tabSwitchCount = 0;
-        hiddenTimeSec = 0;
-        hiddenStartedAt = document.visibilityState === 'hidden' ? Date.now() : 0;
+        markInteraction(true);
         resumeBanner.classList.add('hidden');
 
         loadScenarioEpoch(scenarioOrder[0], 0);
@@ -1307,7 +1630,7 @@ function bindAllEvents() {
     // 6. Phase 1 -> Phase 2 (Forward Submission)
     document.getElementById('btn-forward-submit').addEventListener('click', () => {
         const rawAnswer = studentForwardInput.value.trim();
-        if (!validateAcademicText(rawAnswer, 'İlk yanıtınız', true)) {
+        if (!validateAcademicText(rawAnswer, 'İlk yanıtınız', getCopySources(false))) {
             studentForwardInput.focus();
             return;
         }
@@ -1315,47 +1638,7 @@ function bindAllEvents() {
         recordPhaseDuration(1);
         currentLearnerOutput = rawAnswer;
         currentPreConfidence = parseInt(confidenceRange.value) || 1;
-        
-        const epochData = currentScenario.epochs[currentEpochIndex] || currentScenario.epochs[0];
-        
-        lossUserOutputEl.textContent = currentLearnerOutput;
-        lossGroundTruthEl.textContent = epochData.groundTruth;
-        
-        const evalResult = evaluateRubricLoss(currentLearnerOutput, epochData.rubricCriteria);
-        currentDynamicLoss = evalResult.loss;
-        
-        rubricTableBody.innerHTML = '';
-        evalResult.details.forEach(item => {
-            const tr = document.createElement('tr');
-            tr.innerHTML = `
-                <td><code>${item.id}</code></td>
-                <td><strong>${item.name}</strong></td>
-                <td>${(item.weight * 100).toFixed(0)}%</td>
-                <td>
-                    <span class="rubric-status-badge ${item.matched ? 'rubric-matched' : 'rubric-missing'}">
-                        ${item.matched ? '✓ Mevcut' : '✗ Eksik'}
-                    </span>
-                </td>
-                <td><strong>${(item.earned * 10).toFixed(1)} / ${(item.weight * 10).toFixed(1)}</strong></td>
-            `;
-            rubricTableBody.appendChild(tr);
-        });
-
-        rubricTotalAcc.textContent = `Doğruluk: %${(evalResult.accuracy * 100).toFixed(0)} | Kayıp: ${currentDynamicLoss}/10`;
-
-        const accuracyEquivalent = (evalResult.accuracy * 10).toFixed(1);
-        currentMCE = Math.abs(currentPreConfidence - accuracyEquivalent).toFixed(1);
-        
-        dispPreConfidence.textContent = `${currentPreConfidence} / 10`;
-        dispActualLoss.textContent = `${currentDynamicLoss} / 10`;
-        
-        let mceTag = 'Dengeli';
-        if (currentPreConfidence > parseFloat(accuracyEquivalent) + 2) mceTag = 'Aşırı Özgüven Sapması';
-        else if (currentPreConfidence < parseFloat(accuracyEquivalent) - 2) mceTag = 'Aşırı Çekingenlik';
-        dispMceScore.textContent = `${currentMCE} (${mceTag})`;
-        
-        phase2StartTime = Date.now();
-        updatePhaseUI(2);
+        showLossPhase();
         saveCheckpoint();
     });
 
@@ -1363,7 +1646,7 @@ function bindAllEvents() {
     document.getElementById('btn-loss-proceed').addEventListener('click', () => {
         recordPhaseDuration(2);
         setupInteractiveBackprop();
-        dissonanceTimeSec = (Date.now() - phase2StartTime) / 1000;
+        dissonanceTimeSec = (activeNow() - phase2StartTime) / 1000;
         updatePhaseUI(3);
         saveCheckpoint();
     });
@@ -1371,27 +1654,13 @@ function bindAllEvents() {
     // 8. Phase 3 -> Phase 4
     btnBackpropProceed.addEventListener('click', () => {
         recordPhaseDuration(3);
-        const epochData = currentScenario.epochs[currentEpochIndex] || currentScenario.epochs[0];
-        schemaOldTextEl.textContent = epochData.oldSchema;
-        schemaNewInputEl.value = '';
-        schemaNewInputEl.disabled = false;
-        if (postConfidenceRange && postConfidenceValDisplay) {
-            postConfidenceRange.value = 1;
-            postConfidenceRange.disabled = false;
-            postConfidenceValDisplay.textContent = '1 / 10 (Düşük Güven)';
-        }
-        epochSuccessCard.classList.add('hidden');
-        btnNextEpoch.classList.add('hidden');
-        btnOpenSurvey.classList.add('hidden');
-        btnUpdateWeight.classList.remove('hidden');
-        updatePhaseUI(4);
+        showSchemaPhase();
         saveCheckpoint();
     });
-
     // 9. Phase 4: Save Weight Update
     btnUpdateWeight.addEventListener('click', () => {
         const typedRule = schemaNewInputEl.value.trim();
-        if (!validateAcademicText(typedRule, 'Güncellediğiniz metodolojik ilke', true)) {
+        if (!validateAcademicText(typedRule, 'Güncellediğiniz metodolojik ilke', getCopySources(true))) {
             schemaNewInputEl.focus();
             return;
         }
@@ -1428,18 +1697,20 @@ function bindAllEvents() {
         
         setTimeout(() => {
             modalSurvey.classList.remove('hidden');
-            if (!surveyOpenedAt) surveyOpenedAt = Date.now();
+            if (!surveyOpenedAt) surveyOpenedAt = activeNow();
         }, 400);
     });
 
     btnOpenSurvey.addEventListener('click', () => {
         modalSurvey.classList.remove('hidden');
-        if (!surveyOpenedAt) surveyOpenedAt = Date.now();
+        if (!surveyOpenedAt) surveyOpenedAt = activeNow();
     });
 
     // 10. Paas Survey Form Submit (3 denemeli sunucu kaydı + yerel yedek kuyruğu)
     formSurvey.addEventListener('submit', async (e) => {
         e.preventDefault();
+        // Sunucu yanıtı beklenirken yapılan tekrar tıklamalar yeni kayıt oluşturmaz.
+        if (surveySubmitting || surveySubmitted) return;
         const paasChecked = document.querySelector('input[name="paas_effort"]:checked');
         const clarityChecked = document.querySelector('input[name="clarity"]:checked');
         const needsQualitative = isFinalEpoch();
@@ -1453,101 +1724,118 @@ function bindAllEvents() {
             alert('Lütfen 2. soruda epistemik kök neden farkındalığı düzeyini seçiniz.');
             return;
         }
-        if (needsQualitative) {
-            if (qualText.length < 10 || isGibberish(qualText)) {
-                alert('Lütfen 3. soruda en az 3 anlamlı kelime ile görüşünüzü yazınız.');
-                surveyQualitative.focus();
-                return;
-            }
+        if (needsQualitative && !validateAcademicText(qualText, '3. sorudaki görüşünüz')) {
+            surveyQualitative.focus();
+            return;
         }
 
-        const paasEffort = parseInt(paasChecked.value);
-        const epistemicClarity = parseInt(clarityChecked.value);
-
-        const totalDurationSec = parseFloat((
-            phaseDurations[1] + phaseDurations[2] + phaseDurations[3] + phaseDurations[4]
-        ).toFixed(1));
-
-        const clientRecordId = `${participant.id}:${currentScenarioKey}:${currentEpoch}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
-        const logEntry = {
-            clientRecordId,
-            participantId: participant.id,
-            educationLevel: participant.level,
-            priorExperience: participant.experience,
-            department: participant.department,
-            scenarioId: currentScenario.id,
-            topic: `${currentScenario.topic} (Döngü ${currentEpoch}/3)`,
-            epoch: currentEpoch,
-            timePhase1: parseFloat(phaseDurations[1].toFixed(1)),
-            timePhase2: parseFloat(phaseDurations[2].toFixed(1)),
-            timePhase3: parseFloat(phaseDurations[3].toFixed(1)),
-            timePhase4: parseFloat(phaseDurations[4].toFixed(1)),
-            totalTimeSec: totalDurationSec,
-            preConfidence: parseFloat(currentPreConfidence),
-            lossScore: parseFloat(currentDynamicLoss),
-            mceScore: parseFloat(currentMCE),
-            paasEffort: paasEffort,
-            epistemicClarity: epistemicClarity,
-            learnerOutput: currentLearnerOutput,
-            rootLayer: "Katman 0: Kök Epistemik Ön Kabul (w₀)",
-            updatedRule: currentUpdatedRule,
-            qualitativeFeedback: needsQualitative ? qualText : '',
-            timestamp: new Date().toISOString(),
-            postConfidence: parseFloat(postConfidenceRange.value || 1),
-            dissonanceTimeSec: dissonanceTimeSec,
-            backpropErrors: backpropErrorCount,
-            backpropLog: JSON.stringify(backpropLog),
-            bpTimeL3: bpLayerTimes[3],
-            bpTimeL2: bpLayerTimes[2],
-            bpTimeL1: bpLayerTimes[1],
-            bpTimeL0: bpLayerTimes[0],
-            surveyDurationSec: surveyOpenedAt ? parseFloat(((Date.now() - surveyOpenedAt) / 1000).toFixed(1)) : 0,
-            tabSwitches: tabSwitchCount,
-            hiddenTimeSec: parseFloat(hiddenTimeSec.toFixed(1)),
-            deviceType: deviceType,
-            scenarioOrder: scenarioOrder.join(',')
-        };
-
-        // 1. Yerel önbellek (her koşulda)
-        sessionLogs.unshift(logEntry);
+        surveySubmitting = true;
+        const surveySubmitBtn = formSurvey.querySelector('button[type="submit"]');
+        const surveySubmitLabel = surveySubmitBtn ? surveySubmitBtn.textContent : '';
+        if (surveySubmitBtn) {
+            surveySubmitBtn.disabled = true;
+            surveySubmitBtn.textContent = 'Kaydediliyor, lütfen bekleyiniz...';
+        }
         try {
-            const existing = JSON.parse(localStorage.getItem('research_local_sessions') || '[]');
-            existing.unshift(logEntry);
-            localStorage.setItem('research_local_sessions', JSON.stringify(existing));
-        } catch(err) {}
 
-        // 2. Google Sheets aktarımı artık app.py üzerinden yapılıyor (tarayıcıda URL yok).
+            const paasEffort = parseInt(paasChecked.value);
+            const epistemicClarity = parseInt(clarityChecked.value);
 
-        // 3. Sunucu kaydı — 3 deneme; başarısızsa yerel yedek kuyruğuna alınır.
-        const result = await postSessionWithRetry(logEntry);
-        if (!result.ok) {
+            const totalDurationSec = parseFloat((
+                phaseDurations[1] + phaseDurations[2] + phaseDurations[3] + phaseDurations[4]
+            ).toFixed(1));
+
+            // Katılımcı + deneme + vaka + döngü başına tek kimlik: yeniden gönderimler sunucuda tekilleştirilir.
+            const clientRecordId = `${participant.id}:${attemptId}:${currentScenarioKey}:${currentEpoch}`;
+            const logEntry = {
+                clientRecordId,
+                participantId: participant.id,
+                educationLevel: participant.level,
+                priorExperience: participant.experience,
+                department: participant.department,
+                scenarioId: currentScenario.id,
+                topic: `${currentScenario.topic} (Döngü ${currentEpoch}/3)`,
+                epoch: currentEpoch,
+                timePhase1: parseFloat(phaseDurations[1].toFixed(1)),
+                timePhase2: parseFloat(phaseDurations[2].toFixed(1)),
+                timePhase3: parseFloat(phaseDurations[3].toFixed(1)),
+                timePhase4: parseFloat(phaseDurations[4].toFixed(1)),
+                totalTimeSec: totalDurationSec,
+                preConfidence: parseFloat(currentPreConfidence),
+                lossScore: parseFloat(currentDynamicLoss),
+                mceScore: parseFloat(currentMCE),
+                paasEffort: paasEffort,
+                epistemicClarity: epistemicClarity,
+                learnerOutput: currentLearnerOutput,
+                rootLayer: "Katman 0: Kök Epistemik Ön Kabul (w₀)",
+                updatedRule: currentUpdatedRule,
+                qualitativeFeedback: needsQualitative ? qualText : '',
+                timestamp: new Date().toISOString(),
+                postConfidence: parseFloat(postConfidenceRange.value || 1),
+                dissonanceTimeSec: dissonanceTimeSec,
+                backpropErrors: backpropErrorCount,
+                backpropLog: JSON.stringify(backpropLog),
+                bpTimeL3: bpLayerTimes[3],
+                bpTimeL2: bpLayerTimes[2],
+                bpTimeL1: bpLayerTimes[1],
+                bpTimeL0: bpLayerTimes[0],
+                surveyDurationSec: surveyOpenedAt ? parseFloat(((activeNow() - surveyOpenedAt) / 1000).toFixed(1)) : 0,
+                tabSwitches: tabSwitchCount,
+                hiddenTimeSec: parseFloat(hiddenTimeSec.toFixed(1)),
+                awayTimeSec: parseFloat(currentEpochAwaySec().toFixed(1)),
+                wallTimeSec: parseFloat(((Date.now() - epochWallStartedAt) / 1000).toFixed(1)),
+                deviceType: deviceType,
+                scenarioOrder: scenarioOrder.join(',')
+            };
+
+            // 1. Yerel önbellek (her koşulda; aynı kayıt kimliği iki kez eklenmez)
+            sessionLogs = [logEntry].concat(sessionLogs.filter(item => item.clientRecordId !== clientRecordId));
             try {
-                const queued = getPendingSessions();
-                const exists = queued.some(item => item && item.clientRecordId === logEntry.clientRecordId);
-                if (!exists) {
-                    queued.push(logEntry);
-                    localStorage.setItem(PENDING_KEY, JSON.stringify(queued));
+                const existing = JSON.parse(localStorage.getItem('research_local_sessions') || '[]')
+                    .filter(item => item && item.clientRecordId !== clientRecordId);
+                existing.unshift(logEntry);
+                localStorage.setItem('research_local_sessions', JSON.stringify(existing));
+            } catch(err) {}
+
+            // 2. Google Sheets aktarımı artık app.py üzerinden yapılıyor (tarayıcıda URL yok).
+
+            // 3. Sunucu kaydı — 3 deneme; başarısızsa yerel yedek kuyruğuna alınır.
+            const result = await postSessionWithRetry(logEntry);
+            if (!result.ok) {
+                try {
+                    const queued = getPendingSessions();
+                    const exists = queued.some(item => item && item.clientRecordId === logEntry.clientRecordId);
+                    if (!exists) {
+                        queued.push(logEntry);
+                        localStorage.setItem(PENDING_KEY, JSON.stringify(queued));
+                    }
+                } catch (err) {
+                    console.error('Yedek kuyruğa yazılamadı:', err);
                 }
-            } catch (err) {
-                console.error('Yedek kuyruğa yazılamadı:', err);
             }
-        }
-        surveySubmitted = true;
-        saveCheckpoint();
+            surveySubmitted = true;
+            saveCheckpoint();
 
-        resetSurveyModal();
-        modalSurvey.classList.add('hidden');
-        btnOpenSurvey.classList.add('hidden');
-        btnNextEpoch.classList.remove('hidden');
+            resetSurveyModal();
+            modalSurvey.classList.add('hidden');
+            btnOpenSurvey.classList.add('hidden');
+            btnNextEpoch.classList.remove('hidden');
 
-        if (result.ok) {
-            if (result.data && result.data.deduplicated) {
-                alert(`✓ Bu seans kaydı sunucuda zaten mevcut görünüyor; mükerrer kayıt oluşturulmadı (sunucu saati: ${result.data.serverTimestamp || '-'}).`);
+            if (result.ok) {
+                if (result.data && result.data.deduplicated) {
+                    alert(`✓ Bu seans kaydı sunucuda zaten mevcut görünüyor; mükerrer kayıt oluşturulmadı (sunucu saati: ${result.data.serverTimestamp || '-'}).`);
+                } else {
+                    alert(`✓ Teşekkürler! Seans veriniz merkezi veri tabanına kaydedildi (sunucu saati: ${result.data.serverTimestamp || '-'}).`);
+                }
             } else {
-                alert(`✓ Teşekkürler! Seans veriniz merkezi veri tabanına kaydedildi (sunucu saati: ${result.data.serverTimestamp || '-'}).`);
+                alert(`⚠ Kayıt şu anda sunucuya iletilemedi (${result.error || 'bağlantı hatası'}). Veriniz bu tarayıcıda yedeklendi; bağlantı/Space yeniden kullanılabilir olduğunda otomatik gönderilecek. Lütfen sayfayı kapatmayınız.`);
             }
-        } else {
-            alert(`⚠ Kayıt şu anda sunucuya iletilemedi (${result.error || 'bağlantı hatası'}). Veriniz bu tarayıcıda yedeklendi; bağlantı/Space yeniden kullanılabilir olduğunda otomatik gönderilecek. Lütfen sayfayı kapatmayınız.`);
+        } finally {
+            surveySubmitting = false;
+            if (surveySubmitBtn) {
+                surveySubmitBtn.disabled = false;
+                surveySubmitBtn.textContent = surveySubmitLabel;
+            }
         }
     });
 
@@ -1585,6 +1873,27 @@ function bindAllEvents() {
     if (btnResume) btnResume.addEventListener('click', applyResume);
     const btnDiscard = document.getElementById('btn-discard-session');
     if (btnDiscard) btnDiscard.addEventListener('click', discardResume);
+
+    // Etkin süre saati için varlık sinyalleri (bkz. activeNow).
+    document.addEventListener('visibilitychange', () => {
+        awayFlags.hidden = document.visibilityState === 'hidden';
+        if (awayFlags.hidden) refreshAwayState();
+        else markInteraction(false);
+    });
+    window.addEventListener('blur', () => { awayFlags.blurred = true; refreshAwayState(); });
+    window.addEventListener('focus', () => markInteraction(true));
+    ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(type => {
+        document.addEventListener(type, () => markInteraction(true), { capture: true, passive: true });
+    });
+    ['mousemove', 'scroll', 'input'].forEach(type => {
+        document.addEventListener(type, () => markInteraction(false), { capture: true, passive: true });
+    });
+    setInterval(() => {
+        if (!awayFlags.idle && Date.now() - lastInteractionAt > IDLE_LIMIT_MS) {
+            awayFlags.idle = true;
+            refreshAwayState();
+        }
+    }, 5000);
 
     document.addEventListener('visibilitychange', () => {
         if (!sessionActive) return;
@@ -1631,6 +1940,24 @@ function advanceToNext() {
     flushPendingQueue().then(renderCompletedSummary);
 }
 
+function formatDuration(totalSec) {
+    const rounded = Math.round(totalSec);
+    const minutes = Math.floor(rounded / 60);
+    const seconds = rounded % 60;
+    return minutes > 0 ? `${minutes} dk ${seconds} sn` : `${seconds} sn`;
+}
+
+// Özet başlığı: "Vaka 1 – Döngü 1/3: Konu"
+function describeRecordPosition(item) {
+    const scen = scenarios[item.scenarioId];
+    const caseNo = scenarioOrder.indexOf(item.scenarioId) + 1;
+    const epochCount = scen ? scen.epochs.length : 3;
+    const topic = scen ? scen.topic : item.topic;
+    return caseNo > 0
+        ? `Vaka ${caseNo} – Döngü ${item.epoch}/${epochCount}: ${topic}`
+        : `${topic} (Döngü ${item.epoch}/${epochCount})`;
+}
+
 function renderCompletedSummary() {
     const partEl = document.getElementById('completed-part-id');
     const countEl = document.getElementById('completed-count');
@@ -1642,8 +1969,10 @@ function renderCompletedSummary() {
     const chronological = [...sessionLogs].reverse();
     if (countEl) countEl.textContent = `${chronological.length} / 12`;
 
-    const totalSec = chronological.reduce((sum, item) => sum + (parseFloat(item.totalTimeSec) || 0), 0);
-    if (timeEl) timeEl.textContent = `${totalSec.toFixed(1)} sn`;
+    // Etkin süre: 4 aşama + anket (sekme gizli/odak dışı/5 dk+ etkileşimsiz süreler hariç).
+    const totalSec = chronological.reduce((sum, item) =>
+        sum + (parseFloat(item.totalTimeSec) || 0) + (parseFloat(item.surveyDurationSec) || 0), 0);
+    if (timeEl) timeEl.textContent = formatDuration(totalSec);
 
     const pendingCount = getPendingSessions().length;
     if (completedSyncNote) {
@@ -1666,9 +1995,9 @@ function renderCompletedSummary() {
         div.className = 'completed-response-item';
         div.innerHTML = `
             <div class="completed-response-head">
-                <strong>${idx + 1}. ${escapeHtml(item.topic)}</strong>
+                <strong>${idx + 1}. ${escapeHtml(describeRecordPosition(item))}</strong>
                 <span class="completed-response-metrics">
-                    Ön-Güven: ${escapeHtml(item.preConfidence)}/10 | Son-Güven: ${escapeHtml(item.postConfidence)}/10 | Kayıp: ${escapeHtml(item.lossScore)}/10 | Paas Çaba: ${escapeHtml(item.paasEffort)}/9 | Süre: ${escapeHtml(item.totalTimeSec)}s
+                    Ön-Güven: ${escapeHtml(item.preConfidence)}/10 | Son-Güven: ${escapeHtml(item.postConfidence)}/10 | Kayıp: ${escapeHtml(item.lossScore)}/10 | Paas Çaba: ${escapeHtml(item.paasEffort)}/9 | Süre: ${escapeHtml(formatDuration((parseFloat(item.totalTimeSec) || 0) + (parseFloat(item.surveyDurationSec) || 0)))}
                 </span>
             </div>
             <div class="completed-response-body">

@@ -67,6 +67,8 @@ NEW_COLUMNS = {
     "hidden_time_sec": "REAL DEFAULT 0",
     "device_type": "TEXT",
     "scenario_order": "TEXT",
+    "away_time_sec": "REAL",
+    "wall_time_sec": "REAL",
 }
 
 def init_db():
@@ -111,7 +113,9 @@ def init_db():
                 tab_switches INTEGER DEFAULT 0,
                 hidden_time_sec REAL DEFAULT 0,
                 device_type TEXT,
-                scenario_order TEXT
+                scenario_order TEXT,
+                away_time_sec REAL,
+                wall_time_sec REAL
             )
         """)
         existing = {row[1] for row in cursor.execute("PRAGMA table_info(session_records)").fetchall()}
@@ -207,6 +211,8 @@ async def submit_session(payload: dict):
         "hidden_time_sec": payload.get("hiddenTimeSec", 0),
         "device_type": payload.get("deviceType"),
         "scenario_order": payload.get("scenarioOrder"),
+        "away_time_sec": payload.get("awayTimeSec"),
+        "wall_time_sec": payload.get("wallTimeSec"),
     }
     try:
         conn = sqlite3.connect(DB_FILE)
@@ -336,6 +342,8 @@ async def get_all_sessions(_: str = Depends(require_researcher)):
             "hiddenTimeSec": item.get("hidden_time_sec", 0),
             "deviceType": item.get("device_type"),
             "scenarioOrder": item.get("scenario_order"),
+            "awayTimeSec": item.get("away_time_sec"),
+            "wallTimeSec": item.get("wall_time_sec"),
         })
 
     return {"status": "success", "count": len(sessions), "records": sessions}

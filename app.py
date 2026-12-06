@@ -7,6 +7,7 @@ import time
 import csv
 import io
 import secrets
+import hashlib
 import asyncio
 import sqlite3
 import urllib.request
@@ -28,7 +29,11 @@ async def disable_static_cache(request: Request, call_next):
     return response
 
 def _resolve_data_dir():
-    for path in ("/data", os.path.join(os.getcwd(), "data"), "./data", "/tmp/geriyay-data"):
+    # /data yalnızca Linux/Hugging Face ortamında (bucket mount) kullanılır. Windows'ta
+    # "/data" sürücü köküne (C:\data) çözüldüğü için yerel çalışmada atlanır.
+    candidates = [] if os.name == "nt" else ["/data"]
+    candidates += [os.path.join(os.getcwd(), "data"), "./data", "/tmp/geriyay-data"]
+    for path in candidates:
         try:
             os.makedirs(path, exist_ok=True)
             probe = os.path.join(path, ".write_probe")
@@ -70,6 +75,54 @@ NEW_COLUMNS = {
     "away_time_sec": "REAL",
     "wall_time_sec": "REAL",
 }
+
+def derive_client_record_id(item: dict) -> str:
+    """Kimliği olmayan eski kayıtlar için alanlardan kararlı bir kimlik üretir."""
+    seed = "|".join(str(item.get(key) or "") for key in (
+        "participant_id", "scenario_id", "epoch", "timestamp", "total_time_sec", "learner_output",
+    ))
+    return "auto-" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:32]
+
+
+def backfill_client_record_ids(cursor):
+    rows = cursor.execute(
+        "SELECT id, participant_id, scenario_id, epoch, timestamp, total_time_sec, learner_output "
+        "FROM session_records WHERE client_record_id IS NULL OR client_record_id = ''"
+    ).fetchall()
+    for row in rows:
+        record_key = {
+            "participant_id": row[1], "scenario_id": row[2], "epoch": row[3],
+            "timestamp": row[4], "total_time_sec": row[5], "learner_output": row[6],
+        }
+        cursor.execute(
+            "UPDATE session_records SET client_record_id = ? WHERE id = ?",
+            (derive_client_record_id(record_key), row[0]),
+        )
+
+
+def logical_record_key(item: dict) -> str:
+    """Katılımcı + vaka + döngü çalışmada tek kez görülür; asıl tekilleştirme anahtarı budur.
+
+    Eski sürümlerde deneme kimliği değişince aynı döngü farklı istemci kimlikleriyle
+    kaydedilebiliyordu. Bu yüzden yalnızca client_record_id'ye güvenmek yetmez.
+    """
+    participant_id = str(item.get("participant_id") or "").strip()
+    scenario_id = str(item.get("scenario_id") or "").strip()
+    epoch = item.get("epoch")
+    if participant_id and scenario_id and epoch not in (None, ""):
+        return f"logical:{participant_id}|{scenario_id}|{epoch}"
+    return item.get("client_record_id") or derive_client_record_id(item)
+
+
+def dedupe_record_dicts(items):
+    """Aynı seans kaydının birden çok kez dönmesini engeller (en yeni kayıt korunur)."""
+    unique = {}
+    for item in items:
+        if not item.get("client_record_id"):
+            item["client_record_id"] = derive_client_record_id(item)
+        unique[logical_record_key(item)] = item
+    return list(unique.values())
+
 
 def init_db():
     conn = sqlite3.connect(DB_FILE)
@@ -123,6 +176,7 @@ def init_db():
             if column not in existing:
                 cursor.execute(f"ALTER TABLE session_records ADD COLUMN {column} {declaration}")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_session_client_record ON session_records(client_record_id)")
+        backfill_client_record_ids(cursor)
         conn.commit()
     finally:
         conn.close()
@@ -173,6 +227,17 @@ def forward_to_sheet(record: dict) -> bool:
 async def submit_session(payload: dict):
     server_now = datetime.now(timezone.utc).isoformat()
     client_record_id = str(payload.get("clientRecordId") or "").strip()[:128] or None
+    if not client_record_id:
+        # Eski istemciler kimlik göndermiyorsa alanlardan kararlı kimlik üretilir;
+        # böylece aynı yedek kaydın tekrar gönderimi mükerrer satır oluşturmaz.
+        client_record_id = derive_client_record_id({
+            "participant_id": payload.get("participantId"),
+            "scenario_id": payload.get("scenarioId"),
+            "epoch": payload.get("epoch"),
+            "timestamp": payload.get("timestamp"),
+            "total_time_sec": payload.get("totalTimeSec"),
+            "learner_output": payload.get("learnerOutput"),
+        })
     record = {
         "client_record_id": client_record_id,
         "participant_id": payload.get("participantId"),
@@ -227,6 +292,24 @@ async def submit_session(payload: dict):
                     return {
                         "status": "success",
                         "message": "Bu seans kaydı zaten mevcut; mükerrer kayıt atlandı.",
+                        "serverTimestamp": server_now,
+                        "sheetForwarded": False,
+                        "sheetConfigured": bool(SHEET_WEBHOOK_URL),
+                        "deduplicated": True,
+                    }
+            participant_id = str(record.get("participant_id") or "").strip()
+            scenario_id = str(record.get("scenario_id") or "").strip()
+            epoch = record.get("epoch")
+            if participant_id and scenario_id and epoch not in (None, ""):
+                logical_duplicate = cursor.execute(
+                    "SELECT id FROM session_records "
+                    "WHERE participant_id = ? AND scenario_id = ? AND epoch = ? LIMIT 1",
+                    (participant_id, scenario_id, epoch),
+                ).fetchone()
+                if logical_duplicate:
+                    return {
+                        "status": "success",
+                        "message": "Bu vaka/döngü kaydı zaten mevcut; mükerrer kayıt atlandı.",
                         "serverTimestamp": server_now,
                         "sheetForwarded": False,
                         "sheetConfigured": bool(SHEET_WEBHOOK_URL),
@@ -296,13 +379,13 @@ async def get_all_sessions(_: str = Depends(require_researcher)):
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute("SELECT * FROM session_records ORDER BY id DESC").fetchall()
+        rows = conn.execute("SELECT * FROM session_records ORDER BY id ASC").fetchall()
     finally:
         conn.close()
 
     sessions = []
-    for r in rows:
-        item = dict(r)
+    for r in dedupe_record_dicts([dict(row) for row in rows]):
+        item = r
         sessions.append({
             "id": item.get("id"),
             "clientRecordId": item.get("client_record_id"),
@@ -346,6 +429,8 @@ async def get_all_sessions(_: str = Depends(require_researcher)):
             "wallTimeSec": item.get("wall_time_sec"),
         })
 
+    # En yeni kayıt önce görünsün (id ASC ile tekilleştirildikten sonra ters çevrilir).
+    sessions.reverse()
     return {"status": "success", "count": len(sessions), "records": sessions}
 
 @app.get("/api/admin/export_csv")
@@ -353,7 +438,9 @@ async def export_master_csv(_: str = Depends(require_researcher)):
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute("SELECT * FROM session_records ORDER BY id ASC").fetchall()
+        rows = dedupe_record_dicts([dict(row) for row in conn.execute(
+            "SELECT * FROM session_records ORDER BY id ASC"
+        ).fetchall()])
     finally:
         conn.close()
 
@@ -365,7 +452,7 @@ async def export_master_csv(_: str = Depends(require_researcher)):
     writer = csv.writer(output, delimiter=',', quoting=csv.QUOTE_MINIMAL)
     writer.writerow(rows[0].keys())
     for row in rows:
-        writer.writerow(row)
+        writer.writerow(row.values())
 
     response = StreamingResponse(iter([output.getvalue()]), media_type="text/csv; charset=utf-8")
     response.headers["Content-Disposition"] = (
@@ -378,7 +465,9 @@ async def export_telemetry_json(_: str = Depends(require_researcher)):
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute("SELECT * FROM session_records ORDER BY id ASC").fetchall()
+        rows = dedupe_record_dicts([dict(row) for row in conn.execute(
+            "SELECT * FROM session_records ORDER BY id ASC"
+        ).fetchall()])
     finally:
         conn.close()
 
@@ -388,7 +477,7 @@ async def export_telemetry_json(_: str = Depends(require_researcher)):
             "exportDate": datetime.now().isoformat(),
             "storage": {"dataDir": DATA_DIR, "persistent": DATA_PERSISTENT},
         },
-        "records": [dict(r) for r in rows],
+        "records": rows,
     })
 
 @app.delete("/api/admin/clear_data")

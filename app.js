@@ -529,11 +529,17 @@ let deviceType = detectDeviceType();
 
 // -----------------------------------------------------------------------------
 // Etkin süre saati: tüm aşama/katman/anket süreleri bu saatle ölçülür. Sekme gizliyken,
-// pencere odak dışındayken veya 5 dk hiç etkileşim (fare, klavye, dokunma, kaydırma)
+// pencere odak dışındayken veya uzun süre hiç etkileşim (fare, klavye, dokunma, kaydırma)
 // yokken saat durur. Bu "uzakta" geçen süre döngü bazında away_time_sec olarak,
 // döngünün ham duvar saati süresi de wall_time_sec olarak ayrıca kaydedilir.
 // -----------------------------------------------------------------------------
-const IDLE_LIMIT_MS = 5 * 60 * 1000;
+// Sekme/pencere odakta kaldığı sürece düşünme ve okuma etkin çalışma sayılır. Yalnızca
+// çok uzun (15 dk+) etkileşimsizlik "uzakta" kabul edilir; gerçek ayrılmalar zaten
+// görünürlük/odak kaybıyla anında ölçülür. Böylece 10-11 dk'lık normal oturumlar eksik sayılmaz.
+const IDLE_LIMIT_MS = 15 * 60 * 1000;
+// Idle tespit edildiğinde, geriye dönük olarak yalnızca kısa bir düşünme payı bırakılır;
+// 2 saatlik bir ayrılma tümüyle süreye eklenmez.
+const IDLE_GRACE_MS = 2 * 60 * 1000;
 const awayFlags = { hidden: document.visibilityState === 'hidden', blurred: false, idle: false };
 let awayStartedAt = 0;
 let awayTotalMs = 0;
@@ -725,12 +731,13 @@ function isFinalEpoch() {
 
 // -----------------------------------------------------------------------------
 // Metin kalite denetimi
-// 1) Anlamlılık: rastgele klavye dizileri, sesli harfsiz/ünsüz yığını kelimeler ve
-//    "deneme/test" gibi dolgu kelimeler reddedilir; en az 2 tanınan Türkçe içerik
-//    kelimesi aranır (genel kök listesi + vaka metinlerinden türetilen kökler).
-// 2) Kopya: yanıttaki ardışık 3'lü kelime-kök gruplarının %60'ı ekranda gösterilen bir
-//    metinde (vaka, bilimsel standart, eski yanılgı, geri yayılım seçenekleri, kendi ilk
-//    yanıtı) birebir geçiyorsa kendi cümlesi sayılmaz.
+// 1) Anlamlılık: rastgele klavye dizileri, klavyede komşu tuşlara art arda basma,
+//    sesli harfsiz/ünsüz yığını kelimeler ve "deneme/test" gibi dolgu kelimeler
+//    reddedilir. Metinde en az 2 farklı tanınan Türkçe içerik kökü ve makul bir
+//    tanınan kelime oranı aranır (genel kök listesi + vaka metinlerinden türetilen kökler).
+// 2) Kopya: yanıtın ekranda gösterilen bir metinle (vaka, bilimsel standart, eski
+//    yanılgı, geri yayılım seçenekleri, kendi ilk/önceki yanıtları) uzun birebir
+//    kelime dizisi paylaşması ya da 3'lü kök gruplarının fazlasıyla örtüşmesi kopya sayılır.
 // -----------------------------------------------------------------------------
 const FUNCTION_WORDS = new Set([
     'bu', 'şu', 'o', 'bir', 've', 'ile', 'ama', 'fakat', 'ancak', 'lakin', 'veya', 'ya', 'yada', 'de', 'da',
@@ -739,8 +746,21 @@ const FUNCTION_WORDS = new Set([
     'bundan', 'bunda', 'şunu', 'onu', 'ona', 'onun', 'ondan', 'ben', 'biz', 'sen', 'siz', 'evet', 'hayır',
     'zaten', 'olarak', 'ayrıca', 'hatta', 'belki', 'kendi', 'bazı', 'tüm', 'bütün', 'şey', 'nasıl', 'hangi'
 ]);
-// Bu kelimeler içerik sayılmaz; metnin üçte birinden fazlasını oluşturamaz.
+// Bu kelimeler içerik sayılmaz; metnin dörtte birinden fazlasını oluşturamaz.
 const FILLER_PREFIXES = ['denem', 'test', 'asd', 'qwe', 'lorem', 'ipsum', 'blabla', 'falan', 'filan', 'xyz', 'abc'];
+// Türkçe Q klavye satırları: aynı satırda komşu tuşlara art arda basılarak oluşturulan
+// uzun diziler (asdfgh, hjklşi, qwerty...) rastgele klavye girişi sayılır.
+const KEYBOARD_ROWS = ['qwertyuıopğü', 'asdfghjklşi', 'zxcvbnmöç'];
+const KEYBOARD_ADJACENT = (() => {
+    const pairs = new Set();
+    KEYBOARD_ROWS.forEach(row => {
+        for (let i = 0; i + 1 < row.length; i++) {
+            pairs.add(row[i] + row[i + 1]);
+            pairs.add(row[i + 1] + row[i]);
+        }
+    });
+    return pairs;
+})();
 const CONTENT_STEMS = [
     'araştır', 'çalış', 'öğren', 'öğret', 'okul', 'sınıf', 'ders', 'sınav', 'not', 'başar', 'bilim', 'bilgi',
     'yöntem', 'metod', 'metot', 'model', 'kuram', 'teori', 'hipotez', 'varsay', 'kanıt', 'ispat', 'delil',
@@ -795,11 +815,16 @@ function tokenizeTurkish(text) {
 
 function getLexicon() {
     if (scenarioLexicon) return scenarioLexicon;
-    scenarioLexicon = new Set(CONTENT_STEMS);
-    const add = (text) => tokenizeTurkish(text).forEach(({ word }) => {
-        if (word.length < 3 || FUNCTION_WORDS.has(word)) return;
-        scenarioLexicon.add(word.length >= 5 ? word.slice(0, 5) : word);
-    });
+    scenarioLexicon = new Set();
+    // Kökün kendisi ve ek alan biçimlerin eşleşebilmesi için 4/5 harflik önekleri eklenir.
+    const addStem = (word) => {
+        if (!word || word.length < 3 || FUNCTION_WORDS.has(word)) return;
+        scenarioLexicon.add(word);
+        if (word.length >= 4) scenarioLexicon.add(word.slice(0, 4));
+        if (word.length >= 5) scenarioLexicon.add(word.slice(0, 5));
+    };
+    CONTENT_STEMS.forEach(addStem);
+    const add = (text) => tokenizeTurkish(text).forEach(({ word }) => addStem(word));
     const div = document.createElement('div');
     Object.values(scenarios).forEach(scen => {
         add(scen.topic);
@@ -817,15 +842,31 @@ function getLexicon() {
     return scenarioLexicon;
 }
 
+function looksLikeKeyboardMash(word) {
+    if (word.length < 6) return false;
+    let run = 1;
+    for (let i = 1; i < word.length; i++) {
+        if (KEYBOARD_ADJACENT.has(word[i - 1] + word[i])) {
+            run++;
+            if (run >= 6) return true;
+        } else {
+            run = 1;
+        }
+    }
+    return false;
+}
+
 function classifyWord(word) {
     if (FUNCTION_WORDS.has(word)) return 'function';
     if (FILLER_PREFIXES.some(prefix => word.startsWith(prefix))) return 'filler';
     const lexicon = getLexicon();
     if (lexicon.has(word)) return 'content';
-    // Kök ön ekiyle tanınsa bile Türkçe ses yapısına aykırı kelime (kalfdsjk) tanınmaz.
-    if (isImplausibleWord(word)) return 'implausible';
-    for (let k = Math.min(word.length, 8); k >= 3; k--) {
-        if (lexicon.has(word.slice(0, k))) return 'content';
+    // Türkçe ses yapısına aykırı (kalfdsjk, hjklş...) diziler içerik sayılmaz.
+    if (isImplausibleWord(word) || looksLikeKeyboardMash(word)) return 'implausible';
+    // Ek almış gerçek kelimeler yalnızca 4/5 harflik kök önekiyle eşleşir. Daha kısa
+    // (3 harf) gevşek eşleşme rastgele dizileri yanlışlıkla içerik sayıyordu.
+    if (word.length >= 5 && (lexicon.has(word.slice(0, 5)) || lexicon.has(word.slice(0, 4)))) {
+        return 'content';
     }
     return null;
 }
@@ -865,10 +906,12 @@ function assessTextQuality(text) {
         if (kind === 'implausible') implausible++;
     });
 
-    if (filler * 3 >= tokens.length) return false;
-    if (implausible > Math.floor(tokens.length * 0.2)) return false;
+    if (filler * 4 >= tokens.length) return false;
+    if (implausible > Math.floor(tokens.length * 0.1)) return false;
+    // En az 2 farklı tanınan içerik kökü yoksa metin anlamsızdır. Bu, rastgele
+    // klavye dizilerini elerken kısa ama anlamlı yanıtları korur.
     if (contentStems.size < 2) return false;
-    return counted === 0 ? false : known / counted >= 0.5;
+    return counted === 0 ? false : known / counted >= 0.4;
 }
 
 function stemSequence(text) {
@@ -891,10 +934,44 @@ function copiedFraction(answer, source) {
     return hits / answerGrams.size;
 }
 
-const COPY_THRESHOLD = 0.6;
+const COPY_THRESHOLD = 0.5;
 
-function findCopiedSource(text, sources) {
-    return sources.find(src => src.text && copiedFraction(text, src.text) >= COPY_THRESHOLD) || null;
+// Yanıt ile kaynak arasındaki en uzun birebir ardışık kelime-kök dizisinin uzunluğu.
+function longestCommonRun(answer, source) {
+    const a = stemSequence(answer);
+    const b = stemSequence(source);
+    let best = 0;
+    for (let i = 0; i < a.length; i++) {
+        for (let j = 0; j < b.length; j++) {
+            let k = 0;
+            while (i + k < a.length && j + k < b.length && a[i + k] === b[j + k]) k++;
+            if (k > best) best = k;
+        }
+    }
+    return best;
+}
+
+function findCopiedSource(text, sources, strict = false) {
+    const answerTokens = stemSequence(text).length;
+    // Faz 1'de vaka metnini kısaca anmak doğal olabilir; sonraki fazlarda kopya denetimi
+    // daha sıkıdır. Ancak Faz 1'de bile vaka metninden 8+ kelimelik birebir alıntı kopya sayılır.
+    const fractionLimit = strict ? COPY_THRESHOLD : 0.65;
+    const runLimit = strict
+        ? Math.max(5, Math.ceil(answerTokens * 0.4))
+        : Math.max(8, Math.ceil(answerTokens * 0.55));
+    return sources.find(src => {
+        if (!src.text) return false;
+        if (copiedFraction(text, src.text) >= fractionLimit) return true;
+        return answerTokens >= runLimit && longestCommonRun(text, src.text) >= runLimit;
+    }) || null;
+}
+
+function getPriorAnswerTexts() {
+    const currentId = currentScenario && currentScenario.id;
+    return sessionLogs
+        .filter(item => !currentId || item.scenarioId === currentId)
+        .flatMap(item => [item && item.learnerOutput, item && item.updatedRule])
+        .filter(Boolean);
 }
 
 function getCopySources(includeLaterPhases) {
@@ -908,17 +985,25 @@ function getCopySources(includeLaterPhases) {
         Object.values(ep.backpropSteps || {}).forEach(step => {
             step.options.forEach(opt => sources.push({ label: 'geri yayılım seçeneklerinden birinin', text: opt.text }));
         });
+        // Aynı vakanın diğer döngülerindeki bilimsel standart metinleri de kopyalanamaz.
+        (currentScenario.epochs || []).forEach(other => {
+            if (other !== ep) {
+                sources.push({ label: 'başka bir döngüdeki "Olması Gereken Bilimsel Standart" metninin', text: other.groundTruth });
+            }
+        });
         sources.push({ label: 'ilk yanıtınızın (Faz 1)', text: currentLearnerOutput });
+        getPriorAnswerTexts().forEach(text =>
+            sources.push({ label: 'önceki yanıtlarınızdan birinin', text }));
     }
     return sources;
 }
 
-function validateAcademicText(text, label, copySources = []) {
+function validateAcademicText(text, label, copySources = [], strictCopy = false) {
     if (!assessTextQuality(text)) {
-        alert(`${label} anlamlı Türkçe cümlelerle ve en az 3 kelimeyle yazılmalıdır.\n\nRastgele harf dizileri, "deneme/test" gibi dolgu kelimeler veya anlamsız kelime grupları kabul edilmez.`);
+        alert(`${label} anlamlı Türkçe cümlelerle ve en az 3 kelimeyle yazılmalıdır.\n\nRastgele harf/klavye dizileri, "deneme/test" gibi dolgu kelimeler veya anlamsız kelime grupları kabul edilmez.`);
         return false;
     }
-    const copied = findCopiedSource(text, copySources);
+    const copied = findCopiedSource(text, copySources, strictCopy);
     if (copied) {
         alert(`${label}, ${copied.label} kopyası ya da çok yakın bir tekrarı görünüyor.\n\nLütfen kendi düşüncenizi kendi cümlelerinizle yazınız.`);
         return false;
@@ -990,7 +1075,7 @@ function initializeSessionRecovery() {
     if (Array.isArray(saved.scenarioOrder) && saved.scenarioOrder.length === BASE_SCENARIO_KEYS.length) {
         scenarioOrder = saved.scenarioOrder.slice();
     }
-    sessionLogs = Array.isArray(saved.sessionLogs) ? saved.sessionLogs.slice() : [];
+    sessionLogs = Array.isArray(saved.sessionLogs) ? dedupeRecords(saved.sessionLogs.slice()) : [];
     attemptId = saved.attemptId || generateAttemptId();
 
     inputPartId.value = participant.id;
@@ -1077,6 +1162,43 @@ function getPendingSessions() {
     try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '[]'); } catch (err) { return []; }
 }
 
+// Eski sürümlerden kalan ve kimliği olmayan kayıtlar için kararlı bir kimlik üretir;
+// aksi halde her gönderimde sunucuda yeni (mükerrer) satır oluşuyordu.
+function ensureClientRecordId(entry) {
+    if (!entry || typeof entry !== 'object') return '';
+    if (entry.clientRecordId) return String(entry.clientRecordId);
+    const participantId = entry.participantId || 'anonim';
+    const scenarioId = entry.scenarioId || 'vaka';
+    const epoch = entry.epoch != null ? entry.epoch : '0';
+    const stamp = entry.timestamp || entry.serverTimestamp || 'zaman-yok';
+    entry.clientRecordId = `${participantId}:${scenarioId}:${epoch}:${stamp}`;
+    return entry.clientRecordId;
+}
+
+// Aynı seans kaydının (özellikle kimliksiz eski kayıtların) birden çok kez
+// sayılmasını/gösterilmesini engeller. Katılımcı + vaka + döngü çalışmada tek kez
+// görüleceği için asıl anahtar budur; deneme kimliği değişse bile kayıt tekilleşir.
+function logicalRecordKey(entry) {
+    const participantId = entry && (entry.participantId || entry.participant_id);
+    const scenarioId = entry && (entry.scenarioId || entry.scenario_id);
+    const epoch = entry && entry.epoch;
+    if (participantId && scenarioId && epoch != null && epoch !== '') {
+        return `logical:${participantId}|${scenarioId}|${epoch}`;
+    }
+    return ensureClientRecordId(entry);
+}
+
+function dedupeRecords(records) {
+    const seen = new Set();
+    return (Array.isArray(records) ? records : []).filter(item => {
+        if (!item || typeof item !== 'object') return false;
+        const key = logicalRecordKey(item);
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+}
+
 async function postSessionWithRetry(payload) {
     const delaysMs = [0, 500, 1200];
     let lastError = 'Bilinmeyen hata';
@@ -1111,16 +1233,23 @@ async function postSessionWithRetry(payload) {
 }
 
 async function flushPendingQueue() {
-    const pending = getPendingSessions();
-    if (!pending.length) return;
-    const sentIds = new Set();
+    // Kuyruk eskiden yeniye sıralıdır; aynı vaka/döngünün en güncel yedeği korunur.
+    const pending = dedupeRecords(getPendingSessions().slice().reverse()).reverse();
+    if (!pending.length) {
+        try { localStorage.setItem(PENDING_KEY, '[]'); } catch (err) {}
+        return;
+    }
+    // Kimlikleri kalıcılaştır: aynı kayıt tekrar gönderilse bile sunucu tekilleştirir.
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify(pending)); } catch (err) {}
+    const sentKeys = new Set();
     for (const entry of pending) {
         const result = await postSessionWithRetry(entry);
-        if (result.ok) sentIds.add(entry.clientRecordId);
+        if (result.ok) sentKeys.add(logicalRecordKey(entry));
     }
     // Gönderim sürerken kuyruğa yeni kayıt eklenmiş olabilir: yalnızca gönderilenler çıkarılır.
     try {
-        const remaining = getPendingSessions().filter(item => !sentIds.has(item && item.clientRecordId));
+        const remaining = dedupeRecords(getPendingSessions().slice().reverse()).reverse()
+            .filter(item => !sentKeys.has(logicalRecordKey(item)));
         localStorage.setItem(PENDING_KEY, JSON.stringify(remaining));
         if (!remaining.length) console.log('Bekleyen seans kayıtlarının tümü sunucuya iletildi.');
     } catch (err) {}
@@ -1660,7 +1789,7 @@ function bindAllEvents() {
     // 9. Phase 4: Save Weight Update
     btnUpdateWeight.addEventListener('click', () => {
         const typedRule = schemaNewInputEl.value.trim();
-        if (!validateAcademicText(typedRule, 'Güncellediğiniz metodolojik ilke', getCopySources(true))) {
+        if (!validateAcademicText(typedRule, 'Güncellediğiniz metodolojik ilke', getCopySources(true), true)) {
             schemaNewInputEl.focus();
             return;
         }
@@ -1724,7 +1853,7 @@ function bindAllEvents() {
             alert('Lütfen 2. soruda epistemik kök neden farkındalığı düzeyini seçiniz.');
             return;
         }
-        if (needsQualitative && !validateAcademicText(qualText, '3. sorudaki görüşünüz')) {
+        if (needsQualitative && !validateAcademicText(qualText, '3. sorudaki görüşünüz', getCopySources(true), true)) {
             surveyQualitative.focus();
             return;
         }
@@ -1754,7 +1883,7 @@ function bindAllEvents() {
                 priorExperience: participant.experience,
                 department: participant.department,
                 scenarioId: currentScenario.id,
-                topic: `${currentScenario.topic} (Döngü ${currentEpoch}/3)`,
+                topic: `Vaka ${scenarioOrder.indexOf(currentScenarioKey) + 1} – Döngü ${currentEpoch}/${currentScenario.epochs.length}: ${currentScenario.topic}`,
                 epoch: currentEpoch,
                 timePhase1: parseFloat(phaseDurations[1].toFixed(1)),
                 timePhase2: parseFloat(phaseDurations[2].toFixed(1)),
@@ -1788,13 +1917,16 @@ function bindAllEvents() {
                 scenarioOrder: scenarioOrder.join(',')
             };
 
-            // 1. Yerel önbellek (her koşulda; aynı kayıt kimliği iki kez eklenmez)
-            sessionLogs = [logEntry].concat(sessionLogs.filter(item => item.clientRecordId !== clientRecordId));
+            // 1. Yerel önbellek (her koşulda; aynı vaka/döngü kaydı iki kez eklenmez)
+            const currentKey = logicalRecordKey(logEntry);
+            sessionLogs = dedupeRecords(
+                [logEntry].concat(sessionLogs.filter(item => logicalRecordKey(item) !== currentKey))
+            );
             try {
                 const existing = JSON.parse(localStorage.getItem('research_local_sessions') || '[]')
-                    .filter(item => item && item.clientRecordId !== clientRecordId);
+                    .filter(item => item && logicalRecordKey(item) !== currentKey);
                 existing.unshift(logEntry);
-                localStorage.setItem('research_local_sessions', JSON.stringify(existing));
+                localStorage.setItem('research_local_sessions', JSON.stringify(dedupeRecords(existing)));
             } catch(err) {}
 
             // 2. Google Sheets aktarımı artık app.py üzerinden yapılıyor (tarayıcıda URL yok).
@@ -1803,8 +1935,8 @@ function bindAllEvents() {
             const result = await postSessionWithRetry(logEntry);
             if (!result.ok) {
                 try {
-                    const queued = getPendingSessions();
-                    const exists = queued.some(item => item && item.clientRecordId === logEntry.clientRecordId);
+                    const queued = dedupeRecords(getPendingSessions());
+                    const exists = queued.some(item => logicalRecordKey(item) === logicalRecordKey(logEntry));
                     if (!exists) {
                         queued.push(logEntry);
                         localStorage.setItem(PENDING_KEY, JSON.stringify(queued));
@@ -1889,8 +2021,20 @@ function bindAllEvents() {
         document.addEventListener(type, () => markInteraction(false), { capture: true, passive: true });
     });
     setInterval(() => {
-        if (!awayFlags.idle && Date.now() - lastInteractionAt > IDLE_LIMIT_MS) {
+        const now = Date.now();
+        // blur olayı kaçırılsa bile pencere/sekme odakta değilse "uzakta" say.
+        if (!document.hasFocus() && !awayFlags.blurred) awayFlags.blurred = true;
+        if (document.visibilityState === 'hidden' && !awayFlags.hidden) awayFlags.hidden = true;
+
+        if (!awayStartedAt && now - lastInteractionAt > IDLE_LIMIT_MS) {
             awayFlags.idle = true;
+            // Etkileşimsiz geçen süreyi de dışarıda bırakmak için "uzakta" başlangıcını
+            // son etkileşim + kısa düşünme payına geriye al (uyku/askıya alma sıçramaları dahil).
+            awayStartedAt = lastInteractionAt + IDLE_GRACE_MS;
+            return;
+        }
+        if (awayStartedAt && !awayFlags.hidden && !awayFlags.blurred && now - lastInteractionAt <= IDLE_LIMIT_MS) {
+            awayFlags.idle = false;
             refreshAwayState();
         }
     }, 5000);
@@ -1941,17 +2085,29 @@ function advanceToNext() {
 }
 
 function formatDuration(totalSec) {
-    const rounded = Math.round(totalSec);
-    const minutes = Math.floor(rounded / 60);
+    const rounded = Math.max(0, Math.round(totalSec));
+    const hours = Math.floor(rounded / 3600);
+    const minutes = Math.floor((rounded % 3600) / 60);
     const seconds = rounded % 60;
+    if (hours > 0) return `${hours} sa ${minutes} dk`;
     return minutes > 0 ? `${minutes} dk ${seconds} sn` : `${seconds} sn`;
 }
 
 // Özet başlığı: "Vaka 1 – Döngü 1/3: Konu"
 function describeRecordPosition(item) {
     const scen = scenarios[item.scenarioId];
-    const caseNo = scenarioOrder.indexOf(item.scenarioId) + 1;
+    // Sunucudan gelen kayıtlarda katılımcının kendi vaka sırası saklıdır; panelde
+    // başka katılımcıların kayıtları gösterilirken bu sıra kullanılmalıdır.
+    const order = (typeof item.scenarioOrder === 'string' && item.scenarioOrder.trim())
+        ? item.scenarioOrder.split(',').map(s => s.trim()).filter(Boolean)
+        : scenarioOrder;
+    const caseNo = order.indexOf(item.scenarioId) + 1;
     const epochCount = scen ? scen.epochs.length : 3;
+    if (caseNo > 0 && scen) {
+        return `Vaka ${caseNo} – Döngü ${item.epoch}/${epochCount}: ${scen.topic}`;
+    }
+    // Sunucudan gelen eski kayıtlarda konu artık "Vaka X – Döngü Y/Z: ..." biçiminde olabilir.
+    if (item.topic && /Vaka\s+\d+/i.test(item.topic)) return item.topic;
     const topic = scen ? scen.topic : item.topic;
     return caseNo > 0
         ? `Vaka ${caseNo} – Döngü ${item.epoch}/${epochCount}: ${topic}`
@@ -1966,7 +2122,8 @@ function renderCompletedSummary() {
 
     if (partEl) partEl.textContent = participant.id;
     if (completedPrivacyCode) completedPrivacyCode.textContent = participant.id;
-    const chronological = [...sessionLogs].reverse();
+    // Mükerrer kayıtlar (özellikle kimliksiz eski yedekler) bir kez sayılır.
+    const chronological = dedupeRecords([...sessionLogs]).reverse();
     if (countEl) countEl.textContent = `${chronological.length} / 12`;
 
     // Etkin süre: 4 aşama + anket (sekme gizli/odak dışı/5 dk+ etkileşimsiz süreler hariç).
@@ -1974,7 +2131,7 @@ function renderCompletedSummary() {
         sum + (parseFloat(item.totalTimeSec) || 0) + (parseFloat(item.surveyDurationSec) || 0), 0);
     if (timeEl) timeEl.textContent = formatDuration(totalSec);
 
-    const pendingCount = getPendingSessions().length;
+    const pendingCount = dedupeRecords(getPendingSessions()).length;
     if (completedSyncNote) {
         completedSyncNote.classList.toggle('hidden', pendingCount === 0);
         if (pendingCount > 0) {
@@ -2185,18 +2342,18 @@ function renderAnalytics(records) {
 }
 
 async function updateResearcherDashboard() {
-    let allRecords = [...sessionLogs];
+    let allRecords = dedupeRecords([...sessionLogs]);
 
     // Try to fetch all central server records if available
     try {
         const resp = await adminFetch('/api/admin/sessions');
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const data = await resp.json();
-        allRecords = data.records || [];
+        allRecords = dedupeRecords(data.records || []);
     } catch(err) {
         // Fallback to local storage if API is not running
         try {
-            const cached = JSON.parse(localStorage.getItem('research_local_sessions') || '[]');
+            const cached = dedupeRecords(JSON.parse(localStorage.getItem('research_local_sessions') || '[]'));
             if (cached.length > allRecords.length) allRecords = cached;
         } catch(e) {}
     }
@@ -2240,7 +2397,7 @@ async function updateResearcherDashboard() {
             <td>${escapeHtml(log.educationLevel)}</td>
             <td>${escapeHtml(log.department || '-')}</td>
             <td>${escapeHtml(log.priorExperience || '-')}</td>
-            <td><strong>${escapeHtml(log.topic)}</strong></td>
+            <td><strong>${escapeHtml(describeRecordPosition(log))}</strong></td>
             <td>#${escapeHtml(log.epoch)}</td>
             <td>${escapeHtml(log.preConfidence)}/10</td>
             <td>${log.postConfidence != null ? escapeHtml(log.postConfidence) + '/10' : '-'}</td>
@@ -2248,7 +2405,7 @@ async function updateResearcherDashboard() {
             <td>${escapeHtml(log.mceScore)}</td>
             <td>${log.backpropErrors != null ? escapeHtml(log.backpropErrors) : '-'}</td>
             <td><small>${log.bpTimeL0 != null ? escapeHtml([log.bpTimeL3, log.bpTimeL2, log.bpTimeL1, log.bpTimeL0].map(v => v ?? '-').join('/')) + ' | ' + escapeHtml(log.surveyDurationSec ?? '-') : '-'}</small></td>
-            <td>${escapeHtml(log.totalTimeSec)}s</td>
+            <td title="Çalışma: ${escapeHtml(log.totalTimeSec)} sn | Anket: ${escapeHtml(log.surveyDurationSec ?? 0)} sn">${escapeHtml(formatDuration((parseFloat(log.totalTimeSec) || 0) + (parseFloat(log.surveyDurationSec) || 0)))}</td>
             <td>${escapeHtml(log.deviceType || '-')}</td>
             <td>${escapeHtml(log.tabSwitches ?? '-')}</td>
             <td>${log.hiddenTimeSec != null ? escapeHtml(parseFloat(log.hiddenTimeSec).toFixed(1)) + 's' : '-'}</td>

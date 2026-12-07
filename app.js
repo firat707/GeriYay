@@ -1,5 +1,5 @@
 // Lisansüstü Bilimsel Araştırma Yöntemleri • Geri Yayılımlı Öğrenme Laboratuvarı
-// Versiyon 4.0: 4 Evrensel Vaka, Max 3 Epoch ve İnteraktif Geri Yayılım Teşhis Motoru
+// Versiyon 4.7: 4 Evrensel Vaka, en fazla 3 Döngü ve İnteraktif Geri Yayılım Teşhis Motoru
 
 const scenarios = {
     correlation: {
@@ -843,12 +843,12 @@ function getLexicon() {
 }
 
 function looksLikeKeyboardMash(word) {
-    if (word.length < 6) return false;
+    if (word.length < 5) return false;
     let run = 1;
     for (let i = 1; i < word.length; i++) {
         if (KEYBOARD_ADJACENT.has(word[i - 1] + word[i])) {
             run++;
-            if (run >= 6) return true;
+            if (run >= 5) return true;
         } else {
             run = 1;
         }
@@ -1812,8 +1812,8 @@ function bindAllEvents() {
 
         if (currentEpochIndex + 1 < maxEpochs) {
             epochSuccessTitle.textContent = `✓ Döngü ${currentEpoch} Başarıyla Tamamlandı!`;
-            epochSuccessDesc.textContent = `Zihninizdeki epistemik kural başarıyla güncellendi. Şimdi anketi doldurarak bir sonraki derinleştirme döngüsüne (Döngü ${currentEpoch + 1}) geçebilirsiniz.`;
-            btnNextEpoch.textContent = `Sonraki Derinleştirme Döngüsüne Geç (Döngü ${currentEpoch + 1} / ${maxEpochs}) ➔`;
+            epochSuccessDesc.textContent = `Zihninizdeki epistemik kural başarıyla güncellendi. Şimdi anketi doldurarak bir sonraki derinleştirme döngüsüne (Vaka ${currentScenIdx + 1} – Döngü ${currentEpoch + 1}/${maxEpochs}) geçebilirsiniz.`;
+            btnNextEpoch.textContent = `Sonraki Derinleştirme Döngüsüne Geç (Vaka ${currentScenIdx + 1} – Döngü ${currentEpoch + 1}/${maxEpochs}) ➔`;
         } else if (hasNextScenario) {
             epochSuccessTitle.textContent = `✓ Vaka ${currentScenIdx + 1} (${maxEpochs}/${maxEpochs} Döngü) Tamamlandı!`;
             epochSuccessDesc.textContent = `"${currentScenario.topic}" konusundaki tüm döngüleri başarıyla tamamladınız. Anketi doldurduktan sonra otomatik olarak Vaka ${currentScenIdx + 2}'ye geçeceksiniz.`;
@@ -2023,8 +2023,14 @@ function bindAllEvents() {
     setInterval(() => {
         const now = Date.now();
         // blur olayı kaçırılsa bile pencere/sekme odakta değilse "uzakta" say.
-        if (!document.hasFocus() && !awayFlags.blurred) awayFlags.blurred = true;
-        if (document.visibilityState === 'hidden' && !awayFlags.hidden) awayFlags.hidden = true;
+        if (!document.hasFocus() && !awayFlags.blurred) {
+            awayFlags.blurred = true;
+            if (!awayStartedAt && sessionActive) awayStartedAt = now;
+        }
+        if (document.visibilityState === 'hidden' && !awayFlags.hidden) {
+            awayFlags.hidden = true;
+            if (!awayStartedAt && sessionActive) awayStartedAt = now;
+        }
 
         if (!awayStartedAt && now - lastInteractionAt > IDLE_LIMIT_MS) {
             awayFlags.idle = true;
@@ -2126,7 +2132,7 @@ function renderCompletedSummary() {
     const chronological = dedupeRecords([...sessionLogs]).reverse();
     if (countEl) countEl.textContent = `${chronological.length} / 12`;
 
-    // Etkin süre: 4 aşama + anket (sekme gizli/odak dışı/5 dk+ etkileşimsiz süreler hariç).
+    // Etkin süre: 4 aşama + anket (sekme gizli/odak dışı/15 dk+ etkileşimsiz süreler hariç).
     const totalSec = chronological.reduce((sum, item) =>
         sum + (parseFloat(item.totalTimeSec) || 0) + (parseFloat(item.surveyDurationSec) || 0), 0);
     if (timeEl) timeEl.textContent = formatDuration(totalSec);
@@ -2154,7 +2160,7 @@ function renderCompletedSummary() {
             <div class="completed-response-head">
                 <strong>${idx + 1}. ${escapeHtml(describeRecordPosition(item))}</strong>
                 <span class="completed-response-metrics">
-                    Ön-Güven: ${escapeHtml(item.preConfidence)}/10 | Son-Güven: ${escapeHtml(item.postConfidence)}/10 | Kayıp: ${escapeHtml(item.lossScore)}/10 | Paas Çaba: ${escapeHtml(item.paasEffort)}/9 | Süre: ${escapeHtml(formatDuration((parseFloat(item.totalTimeSec) || 0) + (parseFloat(item.surveyDurationSec) || 0)))}
+                    Ön-Güven: ${escapeHtml(item.preConfidence)}/10 | Son-Güven: ${escapeHtml(item.postConfidence)}/10 | Kayıp: ${escapeHtml(item.lossScore)}/10 | Zihinsel Çaba: ${escapeHtml(item.paasEffort)}/9 | Süre: ${escapeHtml(formatDuration((parseFloat(item.totalTimeSec) || 0) + (parseFloat(item.surveyDurationSec) || 0)))}
                 </span>
             </div>
             <div class="completed-response-body">

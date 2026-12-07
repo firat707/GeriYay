@@ -89,6 +89,36 @@ body {
     margin-bottom: 24px;
 }
 
+/* Araştırmacı paneline giden şifreli giriş düğmesi (onam ekranı sağ üstü) */
+.researcher-access-bar {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 12px;
+}
+
+.btn-researcher-access {
+    font-family: var(--font-ui);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--academic-navy);
+    background: transparent;
+    border: 1px solid var(--border-main);
+    border-radius: var(--radius-sm);
+    padding: 7px 14px;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-researcher-access:hover {
+    background: var(--bg-surface-alt, #f1f5f9);
+    border-color: var(--academic-navy);
+}
+
+.btn-researcher-access:focus-visible {
+    outline: 2px solid var(--academic-navy);
+    outline-offset: 2px;
+}
+
 .academic-supertitle {
     font-size: 0.72rem;
     font-weight: 700;

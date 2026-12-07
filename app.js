@@ -1,5 +1,5 @@
 // Lisansüstü Bilimsel Araştırma Yöntemleri • Geri Yayılımlı Öğrenme Laboratuvarı
-// Versiyon 4.8: 4 Evrensel Vaka, en fazla 3 Döngü, MongoDB kalıcılığı ve İnteraktif Geri Yayılım Teşhis Motoru
+// Versiyon 4.9: 4 Evrensel Vaka, en fazla 3 Döngü, MongoDB kalıcılığı ve İnteraktif Geri Yayılım Teşhis Motoru
 
 const scenarios = {
     correlation: {
@@ -1700,7 +1700,8 @@ function bindAllEvents() {
         });
     }
 
-    // 2. Araştırmacı girişi gizli: Alt+Shift+A veya ?researcher=1 ile açılır; şifre yine zorunlu.
+    // 2. Araştırmacı girişi: onam ekranındaki görünür düğme, Alt+Shift+A veya ?researcher=1
+    // ile açılır; şifre yine sunucudaki RESEARCHER_PASSWORD ile zorunlu olarak doğrulanır.
     const openLoginFrom = (sourceView) => {
         returnViewAfterResearcher = sourceView;
         modalLogin.classList.remove('hidden');
@@ -1718,6 +1719,9 @@ function bindAllEvents() {
             e.preventDefault();
             openResearcherAccess();
         }
+    });
+    document.querySelectorAll('.js-open-researcher').forEach((btn) => {
+        btn.addEventListener('click', openResearcherAccess);
     });
     if (new URLSearchParams(window.location.search).get('researcher') === '1') {
         openResearcherAccess();

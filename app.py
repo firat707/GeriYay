@@ -1,7 +1,9 @@
 # Lisansüstü Bilimsel Araştırma Yöntemleri — Merkezi Veri Tabanı ve Web Sunucusu
-# FastAPI + SQLite + Telemetri Kayıt Motoru (Hugging Face 7860 Portu Uyumlu)
+# FastAPI + MongoDB Atlas (birincil) / SQLite (yedek) + Telemetri Kayıt Motoru
+# Hugging Face 7860 Portu Uyumlu
 
 import os
+import re
 import json
 import time
 import csv
@@ -16,6 +18,13 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, Depends, Header, Request
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from pydantic import BaseModel
+
+try:
+    from pymongo import MongoClient
+    from pymongo.errors import DuplicateKeyError, PyMongoError, OperationFailure
+except ImportError:  # pymongo kurulu değilse SQLite ile çalışmaya devam edilir.
+    MongoClient = None
+    DuplicateKeyError = PyMongoError = OperationFailure = Exception
 
 app = FastAPI(title="Geri Yayilimli Ogrenme Lisansustu Arastirma Platformu")
 
@@ -53,6 +62,10 @@ DB_FILE = os.path.join(DATA_DIR, "research_database.sqlite")
 # Şifre yalnızca Hugging Face Secret üzerinden okunur; kodda varsayılan şifre yoktur.
 RESEARCHER_PASSWORD = os.environ.get("RESEARCHER_PASSWORD", "").strip()
 SHEET_WEBHOOK_URL = os.environ.get("GOOGLE_SHEET_WEBHOOK_URL", "").strip()
+# MongoDB Atlas bağlantısı da yalnızca Secret üzerinden okunur. URI'deki kullanıcı adı/şifre
+# kod içine veya README'ye yazılmaz.
+MONGODB_URI = os.environ.get("MONGODB_URI", "").strip()
+MONGODB_DB = (os.environ.get("MONGODB_DB", "geriyay").strip() or "geriyay")
 
 TOKEN_TTL_SEC = 12 * 60 * 60
 ACTIVE_TOKENS = {}
@@ -74,6 +87,7 @@ NEW_COLUMNS = {
     "scenario_order": "TEXT",
     "away_time_sec": "REAL",
     "wall_time_sec": "REAL",
+    "transition_time_sec": "REAL",
 }
 
 def derive_client_record_id(item: dict) -> str:
@@ -124,8 +138,8 @@ def dedupe_record_dicts(items):
     return list(unique.values())
 
 
-def init_db():
-    conn = sqlite3.connect(DB_FILE)
+def init_sqlite_db(path):
+    conn = sqlite3.connect(path)
     try:
         cursor = conn.cursor()
         cursor.execute("""
@@ -168,7 +182,8 @@ def init_db():
                 device_type TEXT,
                 scenario_order TEXT,
                 away_time_sec REAL,
-                wall_time_sec REAL
+                wall_time_sec REAL,
+                transition_time_sec REAL
             )
         """)
         existing = {row[1] for row in cursor.execute("PRAGMA table_info(session_records)").fetchall()}
@@ -181,7 +196,253 @@ def init_db():
     finally:
         conn.close()
 
-init_db()
+
+def safe_error(exc) -> str:
+    """Hata metnindeki bağlantı parolasını maskeleyerek kısa bir açıklama döndürür."""
+    text = re.sub(r"://[^@\s]+@", "://***@", str(exc))
+    return text[:300]
+
+
+class SQLiteStore:
+    """Yerel/yedek depolama. MongoDB tanımlı değilse veya erişilemezse kullanılır."""
+
+    backend = "sqlite"
+
+    def __init__(self, path, persistent=False):
+        self.path = path
+        self.data_dir = os.path.dirname(path) or "."
+        self.persistent = persistent
+        init_sqlite_db(self.path)
+
+    def add(self, record: dict) -> bool:
+        """Kaydı ekler. Aynı kayıt zaten varsa True (mükerrer) döndürür."""
+        conn = sqlite3.connect(self.path)
+        try:
+            cursor = conn.cursor()
+            client_record_id = record.get("client_record_id")
+            if client_record_id:
+                exists = cursor.execute(
+                    "SELECT id FROM session_records WHERE client_record_id = ? LIMIT 1",
+                    (client_record_id,),
+                ).fetchone()
+                if exists:
+                    return True
+            participant_id = str(record.get("participant_id") or "").strip()
+            scenario_id = str(record.get("scenario_id") or "").strip()
+            epoch = record.get("epoch")
+            if participant_id and scenario_id and epoch not in (None, ""):
+                exists = cursor.execute(
+                    "SELECT id FROM session_records "
+                    "WHERE participant_id = ? AND scenario_id = ? AND epoch = ? LIMIT 1",
+                    (participant_id, scenario_id, epoch),
+                ).fetchone()
+                if exists:
+                    return True
+            columns = ", ".join(record.keys())
+            placeholders = ", ".join("?" for _ in record)
+            cursor.execute(
+                f"INSERT INTO session_records ({columns}) VALUES ({placeholders})",
+                tuple(record.values()),
+            )
+            conn.commit()
+            return False
+        finally:
+            conn.close()
+
+    def all_records(self):
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        try:
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM session_records ORDER BY id ASC"
+            ).fetchall()]
+        finally:
+            conn.close()
+
+    def clear(self):
+        conn = sqlite3.connect(self.path)
+        try:
+            conn.execute("DELETE FROM session_records")
+            conn.commit()
+        finally:
+            conn.close()
+
+    def status(self):
+        return {
+            "backend": self.backend,
+            "persistent": self.persistent,
+            "dataDir": self.data_dir,
+            "databaseFile": self.path,
+        }
+
+
+class MongoStore:
+    """MongoDB Atlas birincil depolama. Kayıtlar Space yeniden kurulsa da korunur."""
+
+    backend = "mongodb"
+
+    def __init__(self, uri, dbname, sqlite_path=None):
+        if MongoClient is None:
+            raise RuntimeError("pymongo kurulu değil; requirements.txt içindeki pymongo ve dnspython kurulmalı.")
+        self.dbname = dbname
+        self.sqlite_path = sqlite_path
+        self.persistent = True
+        self.client = MongoClient(
+            uri,
+            appname="GeriYay",
+            serverSelectionTimeoutMS=6000,
+            connectTimeoutMS=6000,
+            socketTimeoutMS=20000,
+        )
+        self.client.admin.command("ping")
+        self.db = self.client[dbname]
+        self.collection = self.db["session_records"]
+        self.collection.create_index("client_record_id", name="client_record_id_idx")
+        if sqlite_path:
+            self._migrate_from_sqlite(sqlite_path)
+        self._backfill_and_dedupe()
+        try:
+            self.collection.create_index("logical_key", unique=True, name="logical_key_unique")
+        except (OperationFailure, PyMongoError) as exc:
+            print(f"[MongoDB] benzersiz indeks oluşturulamadı: {safe_error(exc)}", flush=True)
+
+    def _migrate_from_sqlite(self, path):
+        """Daha önce SQLite'a yazılmış kayıtları MongoDB'ye taşır (varsa atlar)."""
+        if not os.path.isfile(path):
+            return
+        try:
+            conn = sqlite3.connect(path)
+            conn.row_factory = sqlite3.Row
+            rows = [dict(row) for row in conn.execute(
+                "SELECT * FROM session_records ORDER BY id ASC"
+            ).fetchall()]
+            conn.close()
+        except Exception as exc:
+            print(f"[MongoDB] SQLite okunamadı: {safe_error(exc)}", flush=True)
+            return
+        # Aynı vaka/döngü birden çok satırsa en yeni SQLite kaydı esas alınır.
+        latest = {}
+        for row in rows:
+            row.pop("id", None)
+            if not row.get("client_record_id"):
+                row["client_record_id"] = derive_client_record_id(row)
+            row["logical_key"] = logical_record_key(row)
+            latest[row["logical_key"]] = row
+        migrated = 0
+        for row in latest.values():
+            try:
+                result = self.collection.update_one(
+                    {"logical_key": row["logical_key"]},
+                    {"$setOnInsert": row},
+                    upsert=True,
+                )
+                if result.upserted_id is not None:
+                    migrated += 1
+            except DuplicateKeyError:
+                continue
+            except PyMongoError as exc:
+                print(f"[MongoDB] SQLite aktarımı durduruldu: {safe_error(exc)}", flush=True)
+                break
+        if migrated:
+            print(f"[MongoDB] SQLite'dan {migrated} kayıt aktarıldı.", flush=True)
+
+    def _backfill_and_dedupe(self):
+        """Eski kayıtlara kimlik/anahtar ekler; aynı vaka-döngünün fazlalarını siler."""
+        seen = {}
+        for doc in list(self.collection.find({}).sort("_id", 1)):
+            logical = logical_record_key(doc)
+            update = {}
+            if not doc.get("client_record_id"):
+                update["client_record_id"] = derive_client_record_id(doc)
+            if doc.get("logical_key") != logical:
+                update["logical_key"] = logical
+            if update:
+                self.collection.update_one({"_id": doc["_id"]}, {"$set": update})
+            older = seen.get(logical)
+            if older is not None:
+                self.collection.delete_one({"_id": older})
+            seen[logical] = doc["_id"]
+
+    def add(self, record: dict) -> bool:
+        record = dict(record)
+        record["logical_key"] = logical_record_key(record)
+        checks = [{"logical_key": record["logical_key"]}]
+        if record.get("client_record_id"):
+            checks.append({"client_record_id": record["client_record_id"]})
+        if self.collection.find_one({"$or": checks}, {"_id": 1}):
+            return True
+        try:
+            self.collection.insert_one(record)
+        except DuplicateKeyError:
+            return True
+        return False
+
+    def all_records(self):
+        rows = []
+        for doc in self.collection.find({}).sort("_id", 1):
+            doc = dict(doc)
+            doc["id"] = str(doc.pop("_id"))
+            doc.pop("logical_key", None)
+            rows.append(doc)
+        return rows
+
+    def clear(self):
+        self.collection.delete_many({})
+        # Eski SQLite kopyası yeniden taşınmasın diye o da temizlenir.
+        if self.sqlite_path and os.path.isfile(self.sqlite_path):
+            try:
+                conn = sqlite3.connect(self.sqlite_path)
+                conn.execute("DELETE FROM session_records")
+                conn.commit()
+                conn.close()
+            except Exception as exc:
+                print(f"[MongoDB] SQLite kopyası temizlenemedi: {safe_error(exc)}", flush=True)
+
+    def status(self):
+        connected = True
+        try:
+            self.client.admin.command("ping")
+        except Exception:
+            connected = False
+        return {
+            "backend": self.backend,
+            "persistent": True,
+            "dataDir": "MongoDB Atlas",
+            "database": self.dbname,
+            "databaseFile": None,
+            "connected": connected,
+        }
+
+
+MONGO_ERROR = ""
+
+
+def build_store():
+    global MONGO_ERROR
+    if MONGODB_URI and MongoClient is not None:
+        try:
+            store = MongoStore(MONGODB_URI, MONGODB_DB, DB_FILE)
+            MONGO_ERROR = ""
+            return store
+        except Exception as exc:
+            MONGO_ERROR = safe_error(exc)
+            print(f"[MongoDB] bağlantı kurulamadı; SQLite yedeği kullanılıyor: {MONGO_ERROR}", flush=True)
+    return SQLiteStore(DB_FILE, DATA_PERSISTENT)
+
+
+STORE = build_store()
+_mongo_retry_at = 0.0
+
+
+def get_store():
+    """MongoDB bağlantısı sonradan düzelirse 60 sn'de bir yeniden denenir."""
+    global STORE, _mongo_retry_at
+    if MONGODB_URI and MongoClient is not None and STORE.backend != "mongodb":
+        now = time.time()
+        if now - _mongo_retry_at >= 60:
+            _mongo_retry_at = now
+            STORE = build_store()
+    return STORE
 
 # -----------------------------------------------------------------------------
 # Authentication (sunucu tarafı token)
@@ -278,54 +539,23 @@ async def submit_session(payload: dict):
         "scenario_order": payload.get("scenarioOrder"),
         "away_time_sec": payload.get("awayTimeSec"),
         "wall_time_sec": payload.get("wallTimeSec"),
+        "transition_time_sec": payload.get("transitionTimeSec"),
     }
+    store = get_store()
     try:
-        conn = sqlite3.connect(DB_FILE)
-        try:
-            cursor = conn.cursor()
-            if client_record_id:
-                existing_id = cursor.execute(
-                    "SELECT id FROM session_records WHERE client_record_id = ? LIMIT 1",
-                    (client_record_id,),
-                ).fetchone()
-                if existing_id:
-                    return {
-                        "status": "success",
-                        "message": "Bu seans kaydı zaten mevcut; mükerrer kayıt atlandı.",
-                        "serverTimestamp": server_now,
-                        "sheetForwarded": False,
-                        "sheetConfigured": bool(SHEET_WEBHOOK_URL),
-                        "deduplicated": True,
-                    }
-            participant_id = str(record.get("participant_id") or "").strip()
-            scenario_id = str(record.get("scenario_id") or "").strip()
-            epoch = record.get("epoch")
-            if participant_id and scenario_id and epoch not in (None, ""):
-                logical_duplicate = cursor.execute(
-                    "SELECT id FROM session_records "
-                    "WHERE participant_id = ? AND scenario_id = ? AND epoch = ? LIMIT 1",
-                    (participant_id, scenario_id, epoch),
-                ).fetchone()
-                if logical_duplicate:
-                    return {
-                        "status": "success",
-                        "message": "Bu vaka/döngü kaydı zaten mevcut; mükerrer kayıt atlandı.",
-                        "serverTimestamp": server_now,
-                        "sheetForwarded": False,
-                        "sheetConfigured": bool(SHEET_WEBHOOK_URL),
-                        "deduplicated": True,
-                    }
-            columns = ", ".join(record.keys())
-            placeholders = ", ".join("?" for _ in record)
-            cursor.execute(
-                f"INSERT INTO session_records ({columns}) VALUES ({placeholders})",
-                tuple(record.values()),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        deduplicated = store.add(record)
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Veri tabanı kayıt hatası: {exc}")
+        raise HTTPException(status_code=500, detail=f"Veri tabanı kayıt hatası: {safe_error(exc)}")
+    if deduplicated:
+        return {
+            "status": "success",
+            "message": "Bu vaka/döngü kaydı zaten mevcut; mükerrer kayıt atlandı.",
+            "serverTimestamp": server_now,
+            "sheetForwarded": False,
+            "sheetConfigured": bool(SHEET_WEBHOOK_URL),
+            "storageBackend": store.backend,
+            "deduplicated": True,
+        }
 
     sheet_ok = await asyncio.to_thread(forward_to_sheet, record)
     return {
@@ -334,6 +564,7 @@ async def submit_session(payload: dict):
         "serverTimestamp": server_now,
         "sheetForwarded": sheet_ok,
         "sheetConfigured": bool(SHEET_WEBHOOK_URL),
+        "storageBackend": store.backend,
     }
 
 class LoginPayload(BaseModel):
@@ -350,13 +581,16 @@ async def admin_login(payload: LoginPayload):
 
 @app.get("/api/storage_status")
 async def storage_status(_: str = Depends(require_researcher)):
-    return {
-        "dataDir": DATA_DIR,
-        "persistent": DATA_PERSISTENT,
-        "databaseFile": DB_FILE,
+    store = get_store()
+    status = store.status()
+    status.update({
         "sheetsConfigured": bool(SHEET_WEBHOOK_URL),
         "passwordConfigured": bool(RESEARCHER_PASSWORD),
-    }
+        "mongoConfigured": bool(MONGODB_URI),
+        "mongoConnected": store.backend == "mongodb" and status.get("connected", True),
+        "mongoError": MONGO_ERROR if store.backend != "mongodb" else "",
+    })
+    return status
 
 @app.post("/api/admin/test_sheet")
 async def test_sheet(_: str = Depends(require_researcher)):
@@ -376,15 +610,13 @@ async def test_sheet(_: str = Depends(require_researcher)):
 
 @app.get("/api/admin/sessions")
 async def get_all_sessions(_: str = Depends(require_researcher)):
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
     try:
-        rows = conn.execute("SELECT * FROM session_records ORDER BY id ASC").fetchall()
-    finally:
-        conn.close()
+        rows = get_store().all_records()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Veri okuma hatası: {safe_error(exc)}")
 
     sessions = []
-    for r in dedupe_record_dicts([dict(row) for row in rows]):
+    for r in dedupe_record_dicts(rows):
         item = r
         sessions.append({
             "id": item.get("id"),
@@ -427,6 +659,7 @@ async def get_all_sessions(_: str = Depends(require_researcher)):
             "scenarioOrder": item.get("scenario_order"),
             "awayTimeSec": item.get("away_time_sec"),
             "wallTimeSec": item.get("wall_time_sec"),
+            "transitionTimeSec": item.get("transition_time_sec"),
         })
 
     # En yeni kayıt önce görünsün (id ASC ile tekilleştirildikten sonra ters çevrilir).
@@ -435,14 +668,10 @@ async def get_all_sessions(_: str = Depends(require_researcher)):
 
 @app.get("/api/admin/export_csv")
 async def export_master_csv(_: str = Depends(require_researcher)):
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
     try:
-        rows = dedupe_record_dicts([dict(row) for row in conn.execute(
-            "SELECT * FROM session_records ORDER BY id ASC"
-        ).fetchall()])
-    finally:
-        conn.close()
+        rows = dedupe_record_dicts(get_store().all_records())
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Veri okuma hatası: {safe_error(exc)}")
 
     if not rows:
         raise HTTPException(status_code=404, detail="Henüz kaydedilmiş veri bulunmuyor.")
@@ -462,20 +691,17 @@ async def export_master_csv(_: str = Depends(require_researcher)):
 
 @app.get("/api/admin/export_json")
 async def export_telemetry_json(_: str = Depends(require_researcher)):
-    conn = sqlite3.connect(DB_FILE)
-    conn.row_factory = sqlite3.Row
+    store = get_store()
     try:
-        rows = dedupe_record_dicts([dict(row) for row in conn.execute(
-            "SELECT * FROM session_records ORDER BY id ASC"
-        ).fetchall()])
-    finally:
-        conn.close()
+        rows = dedupe_record_dicts(store.all_records())
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Veri okuma hatası: {safe_error(exc)}")
 
     return JSONResponse(content={
         "studyMetadata": {
             "title": "Geri Yayılımlı Öğrenme Modeli",
             "exportDate": datetime.now().isoformat(),
-            "storage": {"dataDir": DATA_DIR, "persistent": DATA_PERSISTENT},
+            "storage": store.status(),
         },
         "records": rows,
     })
@@ -483,15 +709,10 @@ async def export_telemetry_json(_: str = Depends(require_researcher)):
 @app.delete("/api/admin/clear_data")
 async def clear_database(_: str = Depends(require_researcher)):
     try:
-        conn = sqlite3.connect(DB_FILE)
-        try:
-            conn.execute("DELETE FROM session_records")
-            conn.commit()
-        finally:
-            conn.close()
+        get_store().clear()
         return {"status": "success", "message": "Tüm veriler kalıcı olarak silindi."}
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
+        raise HTTPException(status_code=500, detail=f"Silme hatası: {safe_error(exc)}")
 
 # -----------------------------------------------------------------------------
 # Static File Hosting — yalnızca açıkça izin verilen dosyalar (veritabanı dışarıya kapalı)

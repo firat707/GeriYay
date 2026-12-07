@@ -1,5 +1,5 @@
 // Lisansüstü Bilimsel Araştırma Yöntemleri • Geri Yayılımlı Öğrenme Laboratuvarı
-// Versiyon 4.7: 4 Evrensel Vaka, en fazla 3 Döngü ve İnteraktif Geri Yayılım Teşhis Motoru
+// Versiyon 4.8: 4 Evrensel Vaka, en fazla 3 Döngü, MongoDB kalıcılığı ve İnteraktif Geri Yayılım Teşhis Motoru
 
 const scenarios = {
     correlation: {
@@ -546,6 +546,12 @@ let awayTotalMs = 0;
 let epochAwaySec = 0;
 let epochWallStartedAt = Date.now();
 let lastInteractionAt = Date.now();
+// Döngüler arasındaki ve onam ekranındaki etkin süre. Toplam süre yalnızca aşamaları değil,
+// katılımcının onam okuma ve döngü geçişlerinde harcadığı etkin zamanı da kapsar.
+let currentTransitionSec = 0;
+let pendingTransitionSec = 0;
+let transitionStartedAtActive = activeNow();
+let surveyCompletedAtActive = 0;
 
 function activeNow() {
     const openAwayMs = awayStartedAt ? Date.now() - awayStartedAt : 0;
@@ -658,6 +664,7 @@ const storageStatusBanner = document.getElementById('storage-status-banner');
 const sheetStatusText = document.getElementById('sheet-status-text');
 const completedPrivacyCode = document.getElementById('completed-privacy-code');
 const completedSyncNote = document.getElementById('completed-sync-note');
+const surveySaveStatus = document.getElementById('survey-save-status');
 
 // Researcher Dashboard Elements
 const statTotalParticipants = document.getElementById('stat-total-participants');
@@ -1022,6 +1029,8 @@ function saveCheckpoint() {
             phase: currentPhase,
             phaseDurations,
             phaseElapsedSec: (activeNow() - phaseStartTime) / 1000,
+            transitionSec: currentTransitionSec,
+            pendingTransitionSec,
             learnerOutput: studentForwardInput.value,
             submittedAnswer: currentPhase >= 2 ? currentLearnerOutput : '',
             preConfidence: currentPhase >= 2 ? currentPreConfidence : confidenceRange.value,
@@ -1096,7 +1105,6 @@ function applyResume() {
     loadScenarioEpoch(resumeState.scenarioKey, resumeState.epochIndex || 0, resumeState);
     switchView('study');
     if (resumeState.surveySubmitted) {
-        alert('Bu döngünün anketi zaten kaydedildiği için bir sonraki döngüye geçiliyor.');
         advanceToNext();
     }
 }
@@ -1140,17 +1148,26 @@ async function updateStorageStatus() {
         const resp = await adminFetch('/api/storage_status');
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         const status = await resp.json();
-        if (status.persistent) {
+        if (status.backend === 'mongodb' && status.connected !== false) {
+            storageStatusBanner.classList.add('status-persistent');
+            storageStatusBanner.textContent = `✅ MongoDB Atlas bağlı (${status.database || 'geriyay'}) — veriler Space yeniden kurulsa da kalıcı olarak saklanır.`;
+        } else if (status.backend === 'mongodb' && status.connected === false) {
+            storageStatusBanner.classList.remove('status-persistent');
+            storageStatusBanner.textContent = `⚠️ MongoDB bağlantısı şu anda doğrulanamadı (${status.database || 'geriyay'}). Yeni kayıtlar tarayıcıda yedeklenir; bağlantı düzelince otomatik gönderilir.`;
+        } else if (status.persistent) {
             storageStatusBanner.classList.add('status-persistent');
             storageStatusBanner.textContent = `✅ KALICI depolama aktif: ${status.dataDir} — Space yeniden başlasa da veriler korunur.`;
         } else {
             storageStatusBanner.classList.remove('status-persistent');
-            storageStatusBanner.textContent = `⚠️ GEÇİCİ depolama: ${status.dataDir} — /data yazılamıyor! Space güncellenirse veya yeniden başlarsa tüm veriler silinir. Lütfen HF Spaces > Storage/Volumes üzerinden bir bucket'ı /data yoluna bağlayınız.`;
+            const reason = status.mongoConfigured && status.mongoError
+                ? ` MongoDB bağlantı hatası: ${status.mongoError}`
+                : '';
+            storageStatusBanner.textContent = `⚠️ GEÇİCİ depolama: ${status.dataDir} — veriler Space yeniden kurulursa silinebilir.${reason} Lütfen HF Space Secrets içine MONGODB_URI ekleyiniz.`;
         }
         if (sheetStatusText) {
             sheetStatusText.textContent = status.sheetsConfigured
                 ? '✅ GOOGLE_SHEET_WEBHOOK_URL tanımlı; seanslar sunucudan E-Tabloya iletiliyor.'
-                : '⚠️ GOOGLE_SHEET_WEBHOOK_URL tanımlı değil; veriler yalnızca merkezi SQLite veritabanına yazılıyor.';
+                : 'ℹ️ GOOGLE_SHEET_WEBHOOK_URL tanımlı değil; veriler merkezi veri tabanına yazılıyor.';
         }
     } catch (err) {
         storageStatusBanner.classList.remove('status-persistent');
@@ -1200,13 +1217,15 @@ function dedupeRecords(records) {
 }
 
 async function postSessionWithRetry(payload) {
-    const delaysMs = [0, 500, 1200];
+    // Space uykudan uyanırken ilk istek 30 sn'ye kadar sürebilir; bu yüzden ilk deneme
+    // daha uzun tutulur ve toplam 4 kez denenir. Başarısız kayıt istemci kuyruğunda bekler.
+    const delaysMs = [0, 2000, 5000, 10000];
     let lastError = 'Bilinmeyen hata';
     for (let attempt = 0; attempt < delaysMs.length; attempt++) {
         if (delaysMs[attempt]) await new Promise(resolve => setTimeout(resolve, delaysMs[attempt]));
-        // Yanıt vermeyen bağlantı formu süresiz bekletmesin diye her deneme 15 sn ile sınırlı.
+        // Yanıt vermeyen bağlantı formu süresiz bekletmesin diye her deneme 30 sn ile sınırlı.
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 15000);
+        const timer = setTimeout(() => controller.abort(), 30000);
         try {
             const response = await fetch('/api/submit_session', {
                 method: 'POST',
@@ -1217,14 +1236,14 @@ async function postSessionWithRetry(payload) {
             if (!response.ok) {
                 const body = await response.json().catch(() => ({}));
                 lastError = body.detail || `HTTP ${response.status}`;
-                console.warn(`Sunucu kaydı başarısız (deneme ${attempt + 1}/3):`, lastError);
+                console.warn(`Sunucu kaydı başarısız (deneme ${attempt + 1}/4):`, lastError);
                 continue;
             }
             return { ok: true, data: await response.json().catch(() => ({})) };
         } catch (err) {
-            lastError = err && err.name === 'AbortError' ? 'Sunucu 15 sn içinde yanıt vermedi'
+            lastError = err && err.name === 'AbortError' ? 'Sunucu 30 sn içinde yanıt vermedi'
                 : (err && err.message ? err.message : String(err));
-            console.warn(`Sunucu kaydı başarısız (deneme ${attempt + 1}/3):`, lastError);
+            console.warn(`Sunucu kaydı başarısız (deneme ${attempt + 1}/4):`, lastError);
         } finally {
             clearTimeout(timer);
         }
@@ -1232,27 +1251,35 @@ async function postSessionWithRetry(payload) {
     return { ok: false, error: lastError };
 }
 
+let pendingFlushRunning = false;
+
 async function flushPendingQueue() {
-    // Kuyruk eskiden yeniye sıralıdır; aynı vaka/döngünün en güncel yedeği korunur.
-    const pending = dedupeRecords(getPendingSessions().slice().reverse()).reverse();
-    if (!pending.length) {
-        try { localStorage.setItem(PENDING_KEY, '[]'); } catch (err) {}
-        return;
-    }
-    // Kimlikleri kalıcılaştır: aynı kayıt tekrar gönderilse bile sunucu tekilleştirir.
-    try { localStorage.setItem(PENDING_KEY, JSON.stringify(pending)); } catch (err) {}
-    const sentKeys = new Set();
-    for (const entry of pending) {
-        const result = await postSessionWithRetry(entry);
-        if (result.ok) sentKeys.add(logicalRecordKey(entry));
-    }
-    // Gönderim sürerken kuyruğa yeni kayıt eklenmiş olabilir: yalnızca gönderilenler çıkarılır.
+    if (pendingFlushRunning) return;
+    pendingFlushRunning = true;
     try {
-        const remaining = dedupeRecords(getPendingSessions().slice().reverse()).reverse()
-            .filter(item => !sentKeys.has(logicalRecordKey(item)));
-        localStorage.setItem(PENDING_KEY, JSON.stringify(remaining));
-        if (!remaining.length) console.log('Bekleyen seans kayıtlarının tümü sunucuya iletildi.');
-    } catch (err) {}
+        // Kuyruk eskiden yeniye sıralıdır; aynı vaka/döngünün en güncel yedeği korunur.
+        const pending = dedupeRecords(getPendingSessions().slice().reverse()).reverse();
+        if (!pending.length) {
+            try { localStorage.setItem(PENDING_KEY, '[]'); } catch (err) {}
+            return;
+        }
+        // Kimlikleri kalıcılaştır: aynı kayıt tekrar gönderilse bile sunucu tekilleştirir.
+        try { localStorage.setItem(PENDING_KEY, JSON.stringify(pending)); } catch (err) {}
+        const sentKeys = new Set();
+        for (const entry of pending) {
+            const result = await postSessionWithRetry(entry);
+            if (result.ok) sentKeys.add(logicalRecordKey(entry));
+        }
+        // Gönderim sürerken kuyruğa yeni kayıt eklenmiş olabilir: yalnızca gönderilenler çıkarılır.
+        try {
+            const remaining = dedupeRecords(getPendingSessions().slice().reverse()).reverse()
+                .filter(item => !sentKeys.has(logicalRecordKey(item)));
+            localStorage.setItem(PENDING_KEY, JSON.stringify(remaining));
+            if (!remaining.length) console.log('Bekleyen seans kayıtlarının tümü sunucuya iletildi.');
+        } catch (err) {}
+    } finally {
+        pendingFlushRunning = false;
+    }
 }
 
 function updateScenarioRibbonUI(activeKey) {
@@ -1310,6 +1337,8 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
 
     currentPhase = 1;
     surveySubmitted = false;
+    currentTransitionSec = 0;
+    if (surveySaveStatus) surveySaveStatus.textContent = '';
     phaseDurations = { 1: 0, 2: 0, 3: 0, 4: 0 };
     phaseStartTime = activeNow();
     currentLearnerOutput = '';
@@ -1346,6 +1375,8 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
     resetSurveyModal();
 
     if (resumeOpts) {
+        currentTransitionSec = resumeOpts.transitionSec || 0;
+        pendingTransitionSec = resumeOpts.pendingTransitionSec || 0;
         const previousDurations = resumeOpts.phaseDurations || {};
         tabSwitchCount = resumeOpts.tabSwitchCount || 0;
         hiddenTimeSec = resumeOpts.hiddenTimeSec || 0;
@@ -1382,6 +1413,10 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
             }
         }
         phaseStartTime = activeNow() - ((resumeOpts.phaseElapsedSec || 0) * 1000);
+    } else {
+        // Yeni döngü: onam ekranı veya önceki döngünün bitişinden bu yana geçen etkin süre.
+        currentTransitionSec = pendingTransitionSec;
+        pendingTransitionSec = 0;
     }
     saveCheckpoint();
 }
@@ -1615,6 +1650,7 @@ function showSchemaPhase() {
     btnNextEpoch.classList.add('hidden');
     btnOpenSurvey.classList.add('hidden');
     btnUpdateWeight.classList.remove('hidden');
+    if (surveySaveStatus) surveySaveStatus.textContent = '';
     updatePhaseUI(4);
 }
 
@@ -1634,6 +1670,8 @@ function bindAllEvents() {
         markInteraction(true);
         resumeBanner.classList.add('hidden');
 
+        // Onam formunu okuma süresi ilk döngünün geçiş süresi olarak toplam süreye eklenir.
+        pendingTransitionSec = Math.max(0, (activeNow() - transitionStartedAtActive) / 1000);
         loadScenarioEpoch(scenarioOrder[0], 0);
         switchView('study');
     });
@@ -1835,7 +1873,7 @@ function bindAllEvents() {
         if (!surveyOpenedAt) surveyOpenedAt = activeNow();
     });
 
-    // 10. Paas Survey Form Submit (3 denemeli sunucu kaydı + yerel yedek kuyruğu)
+    // 10. Paas Survey Form Submit (4 denemeli sunucu kaydı + yerel yedek kuyruğu)
     formSurvey.addEventListener('submit', async (e) => {
         e.preventDefault();
         // Sunucu yanıtı beklenirken yapılan tekrar tıklamalar yeni kayıt oluşturmaz.
@@ -1890,6 +1928,7 @@ function bindAllEvents() {
                 timePhase3: parseFloat(phaseDurations[3].toFixed(1)),
                 timePhase4: parseFloat(phaseDurations[4].toFixed(1)),
                 totalTimeSec: totalDurationSec,
+                transitionTimeSec: parseFloat((currentTransitionSec || 0).toFixed(1)),
                 preConfidence: parseFloat(currentPreConfidence),
                 lossScore: parseFloat(currentDynamicLoss),
                 mceScore: parseFloat(currentMCE),
@@ -1931,7 +1970,8 @@ function bindAllEvents() {
 
             // 2. Google Sheets aktarımı artık app.py üzerinden yapılıyor (tarayıcıda URL yok).
 
-            // 3. Sunucu kaydı — 3 deneme; başarısızsa yerel yedek kuyruğuna alınır.
+            // 3. Sunucu kaydı — 4 deneme; başarısızsa yerel yedek kuyruğuna alınır.
+            surveyCompletedAtActive = activeNow();
             const result = await postSessionWithRetry(logEntry);
             if (!result.ok) {
                 try {
@@ -1955,11 +1995,18 @@ function bindAllEvents() {
 
             if (result.ok) {
                 if (result.data && result.data.deduplicated) {
-                    alert(`✓ Bu seans kaydı sunucuda zaten mevcut görünüyor; mükerrer kayıt oluşturulmadı (sunucu saati: ${result.data.serverTimestamp || '-'}).`);
+                    if (surveySaveStatus) {
+                        surveySaveStatus.textContent = '✓ Bu döngü kaydı veri tabanında zaten mevcut; mükerrer kayıt oluşturulmadı.';
+                    }
                 } else {
-                    alert(`✓ Teşekkürler! Seans veriniz merkezi veri tabanına kaydedildi (sunucu saati: ${result.data.serverTimestamp || '-'}).`);
+                    if (surveySaveStatus) {
+                        surveySaveStatus.textContent = '✓ Bu döngü veri tabanına kalıcı olarak kaydedildi.';
+                    }
                 }
             } else {
+                if (surveySaveStatus) {
+                    surveySaveStatus.textContent = '⚠ Bu döngü şu anda sunucuya iletilemedi; kayıt bu tarayıcıda yedeklendi ve otomatik gönderilecek.';
+                }
                 alert(`⚠ Kayıt şu anda sunucuya iletilemedi (${result.error || 'bağlantı hatası'}). Veriniz bu tarayıcıda yedeklendi; bağlantı/Space yeniden kullanılabilir olduğunda otomatik gönderilecek. Lütfen sayfayı kapatmayınız.`);
             }
         } finally {
@@ -2065,9 +2112,20 @@ function bindAllEvents() {
     });
 
     window.addEventListener('online', () => { flushPendingQueue(); });
+    // Bağlantı düzelmişse yedek kuyruğu düzenli olarak sınırlı biçimde yeniden dene.
+    setInterval(() => {
+        if (document.visibilityState === 'visible' && getPendingSessions().length) {
+            flushPendingQueue();
+        }
+    }, 120000);
 }
 
 function advanceToNext() {
+    // Anket gönderimi ile "sonraki döngü" tıklaması arasındaki etkin süre yeni döngüye yazılır.
+    pendingTransitionSec = surveyCompletedAtActive
+        ? Math.max(0, (activeNow() - surveyCompletedAtActive) / 1000)
+        : 0;
+    surveyCompletedAtActive = 0;
     const nextIndex = currentEpochIndex + 1;
     if (nextIndex < currentScenario.epochs.length) {
         loadScenarioEpoch(currentScenarioKey, nextIndex);
@@ -2132,9 +2190,11 @@ function renderCompletedSummary() {
     const chronological = dedupeRecords([...sessionLogs]).reverse();
     if (countEl) countEl.textContent = `${chronological.length} / 12`;
 
-    // Etkin süre: 4 aşama + anket (sekme gizli/odak dışı/15 dk+ etkileşimsiz süreler hariç).
+    // Etkin süre: onam/geçiş + 4 aşama + anket (sekme gizli/odak dışı/15 dk+ etkileşimsiz süreler hariç).
     const totalSec = chronological.reduce((sum, item) =>
-        sum + (parseFloat(item.totalTimeSec) || 0) + (parseFloat(item.surveyDurationSec) || 0), 0);
+        sum + (parseFloat(item.totalTimeSec) || 0)
+            + (parseFloat(item.surveyDurationSec) || 0)
+            + (parseFloat(item.transitionTimeSec) || 0), 0);
     if (timeEl) timeEl.textContent = formatDuration(totalSec);
 
     const pendingCount = dedupeRecords(getPendingSessions()).length;
@@ -2160,7 +2220,7 @@ function renderCompletedSummary() {
             <div class="completed-response-head">
                 <strong>${idx + 1}. ${escapeHtml(describeRecordPosition(item))}</strong>
                 <span class="completed-response-metrics">
-                    Ön-Güven: ${escapeHtml(item.preConfidence)}/10 | Son-Güven: ${escapeHtml(item.postConfidence)}/10 | Kayıp: ${escapeHtml(item.lossScore)}/10 | Zihinsel Çaba: ${escapeHtml(item.paasEffort)}/9 | Süre: ${escapeHtml(formatDuration((parseFloat(item.totalTimeSec) || 0) + (parseFloat(item.surveyDurationSec) || 0)))}
+                    Ön-Güven: ${escapeHtml(item.preConfidence)}/10 | Son-Güven: ${escapeHtml(item.postConfidence)}/10 | Kayıp: ${escapeHtml(item.lossScore)}/10 | Zihinsel Çaba: ${escapeHtml(item.paasEffort)}/9 | Süre: ${escapeHtml(formatDuration((parseFloat(item.totalTimeSec) || 0) + (parseFloat(item.surveyDurationSec) || 0) + (parseFloat(item.transitionTimeSec) || 0)))}
                 </span>
             </div>
             <div class="completed-response-body">
@@ -2411,7 +2471,7 @@ async function updateResearcherDashboard() {
             <td>${escapeHtml(log.mceScore)}</td>
             <td>${log.backpropErrors != null ? escapeHtml(log.backpropErrors) : '-'}</td>
             <td><small>${log.bpTimeL0 != null ? escapeHtml([log.bpTimeL3, log.bpTimeL2, log.bpTimeL1, log.bpTimeL0].map(v => v ?? '-').join('/')) + ' | ' + escapeHtml(log.surveyDurationSec ?? '-') : '-'}</small></td>
-            <td title="Çalışma: ${escapeHtml(log.totalTimeSec)} sn | Anket: ${escapeHtml(log.surveyDurationSec ?? 0)} sn">${escapeHtml(formatDuration((parseFloat(log.totalTimeSec) || 0) + (parseFloat(log.surveyDurationSec) || 0)))}</td>
+            <td title="Çalışma: ${escapeHtml(log.totalTimeSec)} sn | Anket: ${escapeHtml(log.surveyDurationSec ?? 0)} sn | Geçiş: ${escapeHtml(log.transitionTimeSec ?? 0)} sn">${escapeHtml(formatDuration((parseFloat(log.totalTimeSec) || 0) + (parseFloat(log.surveyDurationSec) || 0) + (parseFloat(log.transitionTimeSec) || 0)))}</td>
             <td>${escapeHtml(log.deviceType || '-')}</td>
             <td>${escapeHtml(log.tabSwitches ?? '-')}</td>
             <td>${log.hiddenTimeSec != null ? escapeHtml(parseFloat(log.hiddenTimeSec).toFixed(1)) + 's' : '-'}</td>

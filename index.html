@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lisansüstü Araştırma Metodolojisi • Geri Yayılımlı Öğrenme Deneyi</title>
-    <link rel="stylesheet" href="style.css?v=4.7">
+    <link rel="stylesheet" href="style.css?v=4.8">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -373,11 +373,12 @@
                 <div class="success-banner hidden" id="epoch-success-card">
                     <h4 id="epoch-success-title">✓ Metodolojik İlke Zihne Kaydedildi</h4>
                     <p id="epoch-success-desc">Zihninizdeki epistemik kural başarıyla güncellendi. Şimdi anketi doldurarak bir sonraki derinleştirme döngüsüne geçebilirsiniz.</p>
+                    <p id="survey-save-status" class="field-subtext" aria-live="polite"></p>
                 </div>
 
                 <div class="stage-footer-actions">
                     <button id="btn-update-weight" class="btn-academic-primary">Metodolojik İlkeyi Zihnime Kaydet</button>
-                    <button id="btn-open-survey" class="btn-survey hidden">📝 Seansı Tamamla (Paas Bilişsel Yük Ölçeği)</button>
+                    <button id="btn-open-survey" class="btn-survey hidden">📝 Seansı Tamamla (Bilişsel Yük Ölçeği)</button>
                     <button id="btn-next-epoch" class="btn-academic-secondary hidden">Sonraki Derinleştirme Döngüsüne Geç ➔</button>
                 </div>
             </div>
@@ -400,6 +401,7 @@
                 <div><span>Tamamlanan Döngü:</span> <strong id="completed-count">12 / 12</strong></div>
                 <div><span>Toplam Çalışma Süresi:</span> <strong id="completed-total-time">-</strong></div>
             </div>
+            <p class="field-subtext" style="margin-top: 10px;">Toplam süre; onam formu okuma, vaka döngüleri ve anket dahil <strong>etkin çalışma süresidir</strong>. Sekme veya pencere dışında geçen süreler hesaba katılmaz.</p>
 
             <div class="completed-privacy-note">
                 <strong>⚠️ Verilerinize ilişkin inceleme / silme talebi için bu anonim kodu saklayınız: <span id="completed-privacy-code">-</span></strong>
@@ -640,6 +642,6 @@
         </div>
     </div>
 
-    <script src="app.js?v=4.7"></script>
+    <script src="app.js?v=4.8"></script>
 </body>
 </html>

@@ -450,7 +450,8 @@ let currentEpoch = 1;
 let currentPhase = 1;
 let sessionLogs = [];
 let returnViewAfterResearcher = 'consent';
-let researcherToken = sessionStorage.getItem('researcher_token') || '';
+// Supabase fonksiyonları araştırmacı şifresini her çağrıda doğrular; şifre yalnızca bu sekmede tutulur.
+let researcherPassword = sessionStorage.getItem('researcher_pass') || '';
 
 const ACTIVE_SESSION_KEY = 'research_active_session_v1';
 const PENDING_KEY = 'research_pending_sessions';
@@ -661,7 +662,6 @@ const surveyQualitativeBox = document.getElementById('survey-qualitative-box');
 const resumeBanner = document.getElementById('resume-banner');
 const resumeBannerDetail = document.getElementById('resume-banner-detail');
 const storageStatusBanner = document.getElementById('storage-status-banner');
-const sheetStatusText = document.getElementById('sheet-status-text');
 const completedPrivacyCode = document.getElementById('completed-privacy-code');
 const completedSyncNote = document.getElementById('completed-sync-note');
 const surveySaveStatus = document.getElementById('survey-save-status');
@@ -1128,50 +1128,131 @@ function discardResume() {
     resumeBanner.classList.add('hidden');
 }
 
-async function adminFetch(url, options = {}) {
-    const headers = Object.assign({}, options.headers || {}, { Authorization: `Bearer ${researcherToken}` });
-    const response = await fetch(url, { ...options, headers });
-    if (response.status === 401 || response.status === 403) {
-        researcherToken = '';
-        try { sessionStorage.removeItem('researcher_token'); } catch (err) {}
+// -----------------------------------------------------------------------------
+// Veri tabanı (Supabase / PostgreSQL) — GitHub Pages yalnızca statik dosya sunduğu
+// için kayıtlar tarayıcıdan doğrudan supabase/schema.sql içindeki fonksiyonlara gider.
+// -----------------------------------------------------------------------------
+const DB_CONFIG = window.GERIYAY_CONFIG || {};
+const DB_URL = String(DB_CONFIG.supabaseUrl || '').trim().replace(/\/+$/, '');
+const DB_KEY = String(DB_CONFIG.supabaseKey || '').trim();
+
+async function callRpc(fn, args, timeoutMs = 30000) {
+    if (!DB_URL || !DB_KEY) {
+        return { ok: false, status: 0, error: 'Veri tabanı bağlantısı yapılandırılmamış (config.js).' };
     }
-    return response;
+    const headers = { 'Content-Type': 'application/json', apikey: DB_KEY };
+    // Eski JWT biçimli "anon" anahtarı Authorization başlığı da ister; yeni sb_publishable_ anahtarı istemez.
+    if (!DB_KEY.startsWith('sb_')) headers.Authorization = `Bearer ${DB_KEY}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        const response = await fetch(`${DB_URL}/rest/v1/rpc/${fn}`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(args || {}),
+            signal: controller.signal
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+            return { ok: false, status: response.status, error: (data && data.message) || `HTTP ${response.status}` };
+        }
+        return { ok: true, status: response.status, data };
+    } catch (err) {
+        const error = err && err.name === 'AbortError'
+            ? `Veri tabanı ${Math.round(timeoutMs / 1000)} sn içinde yanıt vermedi`
+            : (err && err.message ? err.message : String(err));
+        return { ok: false, status: 0, error };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function adminRpc(fn, password = researcherPassword) {
+    const result = await callRpc(fn, { p_password: password });
+    if (result.status === 401 || result.status === 403) {
+        researcherPassword = '';
+        try { sessionStorage.removeItem('researcher_pass'); } catch (err) {}
+    }
+    return result;
+}
+
+// Veri tabanı sütun sırası (CSV başlıkları ve panel eşlemesi bu sırayı izler).
+const DB_COLUMNS = [
+    'id', 'client_record_id', 'participant_id', 'education_level', 'prior_experience', 'department',
+    'scenario_id', 'scenario_topic', 'epoch', 'time_phase1_sec', 'time_phase2_sec', 'time_phase3_sec',
+    'time_phase4_sec', 'total_time_sec', 'pre_confidence', 'loss_score', 'mce_score', 'paas_effort',
+    'epistemic_clarity', 'learner_output', 'root_layer', 'updated_schema_rule', 'qualitative_feedback',
+    'timestamp', 'post_confidence', 'dissonance_time_sec', 'backprop_errors', 'backprop_log',
+    'bp_time_l3_sec', 'bp_time_l2_sec', 'bp_time_l1_sec', 'bp_time_l0_sec', 'survey_duration_sec',
+    'server_timestamp', 'tab_switches', 'hidden_time_sec', 'device_type', 'scenario_order',
+    'away_time_sec', 'wall_time_sec', 'transition_time_sec'
+];
+
+function recordFromRow(row) {
+    return {
+        id: row.id,
+        clientRecordId: row.client_record_id,
+        participantId: row.participant_id,
+        educationLevel: row.education_level,
+        priorExperience: row.prior_experience,
+        department: row.department,
+        scenarioId: row.scenario_id,
+        topic: row.scenario_topic,
+        epoch: row.epoch,
+        timePhase1: row.time_phase1_sec,
+        timePhase2: row.time_phase2_sec,
+        timePhase3: row.time_phase3_sec,
+        timePhase4: row.time_phase4_sec,
+        totalTimeSec: row.total_time_sec,
+        preConfidence: row.pre_confidence,
+        lossScore: row.loss_score,
+        mceScore: row.mce_score,
+        paasEffort: row.paas_effort,
+        epistemicClarity: row.epistemic_clarity,
+        learnerOutput: row.learner_output,
+        rootLayer: row.root_layer,
+        updatedRule: row.updated_schema_rule,
+        qualitativeFeedback: row.qualitative_feedback,
+        timestamp: row.timestamp,
+        serverTimestamp: row.server_timestamp,
+        postConfidence: row.post_confidence,
+        dissonanceTimeSec: row.dissonance_time_sec,
+        backpropErrors: row.backprop_errors,
+        backpropLog: row.backprop_log,
+        bpTimeL3: row.bp_time_l3_sec,
+        bpTimeL2: row.bp_time_l2_sec,
+        bpTimeL1: row.bp_time_l1_sec,
+        bpTimeL0: row.bp_time_l0_sec,
+        surveyDurationSec: row.survey_duration_sec,
+        tabSwitches: row.tab_switches,
+        hiddenTimeSec: row.hidden_time_sec,
+        deviceType: row.device_type,
+        scenarioOrder: row.scenario_order,
+        awayTimeSec: row.away_time_sec,
+        wallTimeSec: row.wall_time_sec,
+        transitionTimeSec: row.transition_time_sec
+    };
+}
+
+async function fetchDatabaseRows() {
+    const result = await adminRpc('admin_get_sessions');
+    if (!result.ok) throw new Error(result.error);
+    return Array.isArray(result.data) ? result.data : [];
 }
 
 async function updateStorageStatus() {
     if (!storageStatusBanner) return;
-    if (!researcherToken) {
+    if (!researcherPassword) {
         storageStatusBanner.textContent = 'Araştırmacı oturumu doğrulanmadı; depolama durumu gösterilemiyor.';
         return;
     }
-    try {
-        const resp = await adminFetch('/api/storage_status');
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        const status = await resp.json();
-        if (status.backend === 'mongodb' && status.connected !== false) {
-            storageStatusBanner.classList.add('status-persistent');
-            storageStatusBanner.textContent = `✅ MongoDB Atlas bağlı (${status.database || 'geriyay'}) — veriler Space yeniden kurulsa da kalıcı olarak saklanır.`;
-        } else if (status.backend === 'mongodb' && status.connected === false) {
-            storageStatusBanner.classList.remove('status-persistent');
-            storageStatusBanner.textContent = `⚠️ MongoDB bağlantısı şu anda doğrulanamadı (${status.database || 'geriyay'}). Yeni kayıtlar tarayıcıda yedeklenir; bağlantı düzelince otomatik gönderilir.`;
-        } else if (status.persistent) {
-            storageStatusBanner.classList.add('status-persistent');
-            storageStatusBanner.textContent = `✅ KALICI depolama aktif: ${status.dataDir} — Space yeniden başlasa da veriler korunur.`;
-        } else {
-            storageStatusBanner.classList.remove('status-persistent');
-            const reason = status.mongoConfigured && status.mongoError
-                ? ` MongoDB bağlantı hatası: ${status.mongoError}`
-                : '';
-            storageStatusBanner.textContent = `⚠️ GEÇİCİ depolama: ${status.dataDir} — veriler Space yeniden kurulursa silinebilir.${reason} Lütfen HF Space Secrets içine MONGODB_URI ekleyiniz.`;
-        }
-        if (sheetStatusText) {
-            sheetStatusText.textContent = status.sheetsConfigured
-                ? '✅ GOOGLE_SHEET_WEBHOOK_URL tanımlı; seanslar sunucudan E-Tabloya iletiliyor.'
-                : 'ℹ️ GOOGLE_SHEET_WEBHOOK_URL tanımlı değil; veriler merkezi veri tabanına yazılıyor.';
-        }
-    } catch (err) {
+    const result = await adminRpc('admin_storage_status');
+    if (result.ok && result.data) {
+        storageStatusBanner.classList.add('status-persistent');
+        storageStatusBanner.textContent = `✅ Supabase (PostgreSQL) bağlı — ${result.data.recordCount} döngü kaydı, ${result.data.participantCount} katılımcı. Veriler kalıcı olarak saklanır.`;
+    } else {
         storageStatusBanner.classList.remove('status-persistent');
-        storageStatusBanner.textContent = 'Depolama durumu sunucudan alınamadı: ' + err.message;
+        storageStatusBanner.textContent = '⚠️ Veri tabanına ulaşılamadı: ' + result.error;
     }
 }
 
@@ -1217,36 +1298,16 @@ function dedupeRecords(records) {
 }
 
 async function postSessionWithRetry(payload) {
-    // Space uykudan uyanırken ilk istek 30 sn'ye kadar sürebilir; bu yüzden ilk deneme
-    // daha uzun tutulur ve toplam 4 kez denenir. Başarısız kayıt istemci kuyruğunda bekler.
+    // Toplam 4 deneme (her biri en çok 30 sn). Başarısız kayıt istemci kuyruğunda bekler.
+    // Aynı katılımcı + vaka + döngü veri tabanında tek kayıt olduğu için tekrar göndermek güvenlidir.
     const delaysMs = [0, 2000, 5000, 10000];
     let lastError = 'Bilinmeyen hata';
     for (let attempt = 0; attempt < delaysMs.length; attempt++) {
         if (delaysMs[attempt]) await new Promise(resolve => setTimeout(resolve, delaysMs[attempt]));
-        // Yanıt vermeyen bağlantı formu süresiz bekletmesin diye her deneme 30 sn ile sınırlı.
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 30000);
-        try {
-            const response = await fetch('/api/submit_session', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-                signal: controller.signal
-            });
-            if (!response.ok) {
-                const body = await response.json().catch(() => ({}));
-                lastError = body.detail || `HTTP ${response.status}`;
-                console.warn(`Sunucu kaydı başarısız (deneme ${attempt + 1}/4):`, lastError);
-                continue;
-            }
-            return { ok: true, data: await response.json().catch(() => ({})) };
-        } catch (err) {
-            lastError = err && err.name === 'AbortError' ? 'Sunucu 30 sn içinde yanıt vermedi'
-                : (err && err.message ? err.message : String(err));
-            console.warn(`Sunucu kaydı başarısız (deneme ${attempt + 1}/4):`, lastError);
-        } finally {
-            clearTimeout(timer);
-        }
+        const result = await callRpc('submit_session', { p: payload });
+        if (result.ok) return { ok: true, data: result.data || {} };
+        lastError = result.error;
+        console.warn(`Veri tabanı kaydı başarısız (deneme ${attempt + 1}/4):`, lastError);
     }
     return { ok: false, error: lastError };
 }
@@ -1731,20 +1792,15 @@ function bindAllEvents() {
         modalLogin.classList.add('hidden');
     });
 
-    // 3. Authenticate Researcher Login (şifre yalnızca sunucudaki HF Secret ile doğrulanır)
+    // 3. Authenticate Researcher Login (şifre veri tabanındaki bcrypt özetiyle doğrulanır)
     formLogin.addEventListener('submit', async (e) => {
         e.preventDefault();
         const pass = inputAdminPass.value.trim();
         try {
-            const resp = await fetch('/api/admin/login', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ password: pass })
-            });
-            const data = await resp.json().catch(() => ({}));
-            if (!resp.ok) throw new Error(data.detail || 'Giriş başarısız.');
-            researcherToken = data.token;
-            sessionStorage.setItem('researcher_token', researcherToken);
+            const result = await adminRpc('admin_login', pass);
+            if (!result.ok) throw new Error(result.error || 'Giriş başarısız.');
+            researcherPassword = pass;
+            sessionStorage.setItem('researcher_pass', researcherPassword);
             inputAdminPass.value = '';
             modalLogin.classList.add('hidden');
             try {
@@ -1765,21 +1821,6 @@ function bindAllEvents() {
     document.getElementById('btn-close-researcher-panel').addEventListener('click', () => {
         switchView(returnViewAfterResearcher || 'consent');
     });
-
-    // 3b. Google Sheets testi artık sunucu üzerinden yapılır (webhook URL yalnızca HF Secret'ta)
-    const btnTestSheet = document.getElementById('btn-test-sheet-url');
-    if (btnTestSheet) {
-        btnTestSheet.addEventListener('click', async () => {
-            try {
-                const resp = await adminFetch('/api/admin/test_sheet', { method: 'POST' });
-                const data = await resp.json().catch(() => ({}));
-                if (!resp.ok) throw new Error(data.detail || 'Test gönderilemedi.');
-                alert('✓ ' + data.message);
-            } catch (err) {
-                alert('❌ ' + err.message);
-            }
-        });
-    }
 
     // 4. Confidence Sliders
     confidenceRange.addEventListener('input', (e) => {
@@ -1972,9 +2013,7 @@ function bindAllEvents() {
                 localStorage.setItem('research_local_sessions', JSON.stringify(dedupeRecords(existing)));
             } catch(err) {}
 
-            // 2. Google Sheets aktarımı artık app.py üzerinden yapılıyor (tarayıcıda URL yok).
-
-            // 3. Sunucu kaydı — 4 deneme; başarısızsa yerel yedek kuyruğuna alınır.
+            // 2. Veri tabanı kaydı — 4 deneme; başarısızsa yerel yedek kuyruğuna alınır.
             surveyCompletedAtActive = activeNow();
             const result = await postSessionWithRetry(logEntry);
             if (!result.ok) {
@@ -2011,7 +2050,7 @@ function bindAllEvents() {
                 if (surveySaveStatus) {
                     surveySaveStatus.textContent = '⚠ Bu döngü şu anda sunucuya iletilemedi; kayıt bu tarayıcıda yedeklendi ve otomatik gönderilecek.';
                 }
-                alert(`⚠ Kayıt şu anda sunucuya iletilemedi (${result.error || 'bağlantı hatası'}). Veriniz bu tarayıcıda yedeklendi; bağlantı/Space yeniden kullanılabilir olduğunda otomatik gönderilecek. Lütfen sayfayı kapatmayınız.`);
+                alert(`⚠ Kayıt şu anda sunucuya iletilemedi (${result.error || 'bağlantı hatası'}). Veriniz bu tarayıcıda yedeklendi; bağlantı geldiğinde otomatik gönderilecek. Lütfen sayfayı kapatmayınız.`);
             }
         } finally {
             surveySubmitting = false;
@@ -2033,16 +2072,16 @@ function bindAllEvents() {
             const pass = prompt("Tüm veritabanını KALICI OLARAK silmek için araştırmacı şifrenizi giriniz:");
             if (!pass) return;
             try {
-                const response = await adminFetch('/api/admin/clear_data', { method: 'DELETE' });
-                if (response.ok) {
+                // Girilen şifre veri tabanında ayrıca doğrulanır.
+                const result = await callRpc('admin_clear_data', { p_password: pass });
+                if (result.ok) {
                     sessionLogs = [];
                     localStorage.removeItem('research_local_sessions');
                     localStorage.removeItem(PENDING_KEY);
                     await updateResearcherDashboard();
-                    alert("Tüm veriler başarıyla silindi.");
+                    alert(`Tüm veriler başarıyla silindi (${result.data && result.data.deleted != null ? result.data.deleted : 0} kayıt).`);
                 } else {
-                    const data = await response.json().catch(() => ({}));
-                    alert("Hata: " + (data.detail || "Yetki veya sunucu hatası!"));
+                    alert("Hata: " + (result.error || "Yetki veya bağlantı hatası!"));
                 }
             } catch(e) {
                 console.error('Silme hatası:', e);
@@ -2205,7 +2244,7 @@ function renderCompletedSummary() {
     if (completedSyncNote) {
         completedSyncNote.classList.toggle('hidden', pendingCount === 0);
         if (pendingCount > 0) {
-            completedSyncNote.textContent = `Bilgi: ${pendingCount} seans kaydı bu tarayıcıda yedekte ve henüz sunucuya iletilemedi. Bu hata değil; Space uyandığında/bağlantı geldiğinde otomatik gönderilecek. Sayfayı kapatmayın.`;
+            completedSyncNote.textContent = `Bilgi: ${pendingCount} seans kaydı bu tarayıcıda yedekte ve henüz sunucuya iletilemedi. Bu hata değil; bağlantı geldiğinde otomatik gönderilecek. Sayfayı kapatmayın.`;
         }
     }
 
@@ -2416,10 +2455,7 @@ async function updateResearcherDashboard() {
 
     // Try to fetch all central server records if available
     try {
-        const resp = await adminFetch('/api/admin/sessions');
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        const data = await resp.json();
-        allRecords = dedupeRecords(data.records || []);
+        allRecords = dedupeRecords((await fetchDatabaseRows()).map(recordFromRow));
     } catch(err) {
         // Fallback to local storage if API is not running
         try {
@@ -2491,10 +2527,17 @@ async function updateResearcherDashboard() {
 
 async function exportToCSV() {
     try {
-        const resp = await adminFetch('/api/admin/export_csv');
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        const content = await resp.text();
-        downloadFile(content, `GeriYayilim_Master_Data_${Date.now()}.csv`, 'text/csv;charset=utf-8');
+        const rows = await fetchDatabaseRows();
+        if (!rows.length) throw new Error('Henüz kaydedilmiş veri bulunmuyor.');
+        const cell = value => {
+            if (value == null) return '';
+            const text = String(value);
+            return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+        };
+        const lines = [DB_COLUMNS.join(',')].concat(
+            rows.slice().reverse().map(row => DB_COLUMNS.map(col => cell(row[col])).join(','))
+        );
+        downloadFile('﻿' + lines.join('\r\n') + '\r\n', `GeriYayilim_Master_Data_${Date.now()}.csv`, 'text/csv;charset=utf-8');
         return;
     } catch (err) {
         alert('CSV indirilemedi: ' + err.message);
@@ -2503,9 +2546,15 @@ async function exportToCSV() {
 
 async function exportToJSON() {
     try {
-        const resp = await adminFetch('/api/admin/export_json');
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        const data = await resp.json();
+        const rows = await fetchDatabaseRows();
+        const data = {
+            studyMetadata: {
+                title: "Geri Yayılımlı Öğrenme Modeli",
+                exportDate: new Date().toISOString(),
+                storage: { backend: 'supabase' }
+            },
+            records: rows.slice().reverse()
+        };
         downloadFile(JSON.stringify(data, null, 2), `Geri_Yayilim_Telemetri_Master_${Date.now()}.json`, 'application/json');
         return;
     } catch(err) {}

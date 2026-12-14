@@ -1,0 +1,221 @@
+-- =============================================================================
+-- Geri Yayılımlı Öğrenme — Supabase (PostgreSQL) veri tabanı kurulumu
+-- Supabase > SQL Editor'de bir kez çalıştırın. Tekrar çalıştırmak güvenlidir;
+-- mevcut kayıtlar silinmez.
+--
+-- Güvenlik modeli:
+--   * Tarayıcıdaki genel (publishable/anon) anahtar tablolara DOĞRUDAN erişemez.
+--   * Katılımcılar yalnızca submit_session() ile kayıt EKLEYEBİLİR; okuyamaz,
+--     değiştiremez, silemez.
+--   * Okuma/dışa aktarma/silme yalnızca araştırmacı şifresiyle çalışan
+--     admin_*() fonksiyonlarıyla yapılır. Şifre bcrypt özeti olarak saklanır.
+-- =============================================================================
+
+create extension if not exists pgcrypto with schema extensions;
+
+create schema if not exists geriyay_private;
+revoke all on schema geriyay_private from public, anon, authenticated;
+
+create table if not exists geriyay_private.researcher_secret (
+    id            integer primary key default 1 check (id = 1),
+    password_hash text not null,
+    updated_at    timestamptz not null default now()
+);
+
+create table if not exists public.session_records (
+    id                    bigint generated always as identity primary key,
+    client_record_id      text,
+    participant_id        text not null,
+    education_level       text,
+    prior_experience      text,
+    department            text,
+    scenario_id           text not null,
+    scenario_topic        text,
+    epoch                 integer not null,
+    time_phase1_sec       double precision,
+    time_phase2_sec       double precision,
+    time_phase3_sec       double precision,
+    time_phase4_sec       double precision,
+    total_time_sec        double precision,
+    pre_confidence        double precision,
+    loss_score            double precision,
+    mce_score             double precision,
+    paas_effort           integer,
+    epistemic_clarity     integer,
+    learner_output        text,
+    root_layer            text,
+    updated_schema_rule   text,
+    qualitative_feedback  text,
+    "timestamp"           text,
+    post_confidence       double precision,
+    dissonance_time_sec   double precision,
+    backprop_errors       integer,
+    backprop_log          text,
+    bp_time_l3_sec        double precision,
+    bp_time_l2_sec        double precision,
+    bp_time_l1_sec        double precision,
+    bp_time_l0_sec        double precision,
+    survey_duration_sec   double precision,
+    server_timestamp      timestamptz not null default now(),
+    tab_switches          integer default 0,
+    hidden_time_sec       double precision default 0,
+    device_type           text,
+    scenario_order        text,
+    away_time_sec         double precision,
+    wall_time_sec         double precision,
+    transition_time_sec   double precision,
+    -- Katılımcı + vaka + döngü çalışmada tek kez görülür: mükerrer kayıt veri
+    -- tabanı düzeyinde engellenir (ilk gelen kayıt korunur).
+    constraint session_records_logical_key unique (participant_id, scenario_id, epoch)
+);
+
+-- Doğrudan tablo erişimi kapalı: RLS açık ve hiçbir politika yok + yetkiler geri alınır.
+alter table public.session_records enable row level security;
+revoke all on public.session_records from anon, authenticated;
+
+-- Yardımcılar: JSON alanını güvenle sayıya/metne çevirir (bozuk değer kaydı düşürmez).
+create or replace function geriyay_private.num(p jsonb, k text)
+returns double precision language sql immutable set search_path = '' as $$
+    select case when jsonb_typeof(p -> k) = 'number' then (p ->> k)::double precision end
+$$;
+
+create or replace function geriyay_private.int(p jsonb, k text)
+returns integer language sql immutable set search_path = '' as $$
+    select round(geriyay_private.num(p, k))::integer
+$$;
+
+create or replace function geriyay_private.txt(p jsonb, k text, max_len integer default 20000)
+returns text language sql immutable set search_path = '' as $$
+    select case when p ? k and jsonb_typeof(p -> k) <> 'null' then left(p ->> k, max_len) end
+$$;
+
+create or replace function geriyay_private.check_password(p_password text)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+    if not exists (
+        select 1 from geriyay_private.researcher_secret s
+        where s.password_hash = extensions.crypt(coalesce(p_password, ''), s.password_hash)
+    ) then
+        raise exception 'Geçersiz araştırmacı şifresi' using errcode = '28P01';
+    end if;
+end;
+$$;
+
+-- -----------------------------------------------------------------------------
+-- Katılımcı kaydı (tarayıcıdan çağrılır)
+-- -----------------------------------------------------------------------------
+create or replace function public.submit_session(p jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+    v_id bigint;
+    v_participant text := left(nullif(trim(p ->> 'participantId'), ''), 128);
+    v_scenario    text := left(nullif(trim(p ->> 'scenarioId'), ''), 128);
+    v_epoch       integer := geriyay_private.int(p, 'epoch');
+begin
+    if v_participant is null or v_scenario is null or v_epoch is null then
+        raise exception 'participantId, scenarioId ve epoch zorunludur' using errcode = '22023';
+    end if;
+
+    insert into public.session_records (
+        client_record_id, participant_id, education_level, prior_experience, department,
+        scenario_id, scenario_topic, epoch,
+        time_phase1_sec, time_phase2_sec, time_phase3_sec, time_phase4_sec, total_time_sec,
+        pre_confidence, loss_score, mce_score, paas_effort, epistemic_clarity,
+        learner_output, root_layer, updated_schema_rule, qualitative_feedback, "timestamp",
+        post_confidence, dissonance_time_sec, backprop_errors, backprop_log,
+        bp_time_l3_sec, bp_time_l2_sec, bp_time_l1_sec, bp_time_l0_sec, survey_duration_sec,
+        tab_switches, hidden_time_sec, device_type, scenario_order,
+        away_time_sec, wall_time_sec, transition_time_sec
+    ) values (
+        geriyay_private.txt(p, 'clientRecordId', 200), v_participant,
+        geriyay_private.txt(p, 'educationLevel', 200), geriyay_private.txt(p, 'priorExperience', 200),
+        geriyay_private.txt(p, 'department', 300),
+        v_scenario, geriyay_private.txt(p, 'topic', 500), v_epoch,
+        geriyay_private.num(p, 'timePhase1'), geriyay_private.num(p, 'timePhase2'),
+        geriyay_private.num(p, 'timePhase3'), geriyay_private.num(p, 'timePhase4'),
+        geriyay_private.num(p, 'totalTimeSec'),
+        geriyay_private.num(p, 'preConfidence'), geriyay_private.num(p, 'lossScore'),
+        geriyay_private.num(p, 'mceScore'), geriyay_private.int(p, 'paasEffort'),
+        geriyay_private.int(p, 'epistemicClarity'),
+        geriyay_private.txt(p, 'learnerOutput'), geriyay_private.txt(p, 'rootLayer', 500),
+        geriyay_private.txt(p, 'updatedRule'), coalesce(geriyay_private.txt(p, 'qualitativeFeedback'), ''),
+        geriyay_private.txt(p, 'timestamp', 64),
+        geriyay_private.num(p, 'postConfidence'), geriyay_private.num(p, 'dissonanceTimeSec'),
+        geriyay_private.int(p, 'backpropErrors'), geriyay_private.txt(p, 'backpropLog', 100000),
+        geriyay_private.num(p, 'bpTimeL3'), geriyay_private.num(p, 'bpTimeL2'),
+        geriyay_private.num(p, 'bpTimeL1'), geriyay_private.num(p, 'bpTimeL0'),
+        geriyay_private.num(p, 'surveyDurationSec'),
+        coalesce(geriyay_private.int(p, 'tabSwitches'), 0), coalesce(geriyay_private.num(p, 'hiddenTimeSec'), 0),
+        geriyay_private.txt(p, 'deviceType', 100), geriyay_private.txt(p, 'scenarioOrder', 200),
+        geriyay_private.num(p, 'awayTimeSec'), geriyay_private.num(p, 'wallTimeSec'),
+        geriyay_private.num(p, 'transitionTimeSec')
+    )
+    on conflict on constraint session_records_logical_key do nothing
+    returning id into v_id;
+
+    return jsonb_build_object(
+        'status', 'success',
+        'deduplicated', v_id is null,
+        'serverTimestamp', now()
+    );
+end;
+$$;
+
+-- -----------------------------------------------------------------------------
+-- Araştırmacı paneli (şifre her çağrıda doğrulanır)
+-- -----------------------------------------------------------------------------
+create or replace function public.admin_login(p_password text)
+returns boolean language plpgsql security definer set search_path = '' as $$
+begin
+    perform geriyay_private.check_password(p_password);
+    return true;
+end;
+$$;
+
+create or replace function public.admin_get_sessions(p_password text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+    perform geriyay_private.check_password(p_password);
+    return coalesce(
+        (select jsonb_agg(to_jsonb(r) order by r.id desc) from public.session_records r),
+        '[]'::jsonb
+    );
+end;
+$$;
+
+create or replace function public.admin_storage_status(p_password text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+    perform geriyay_private.check_password(p_password);
+    return jsonb_build_object(
+        'backend', 'supabase',
+        'recordCount', (select count(*) from public.session_records),
+        'participantCount', (select count(distinct participant_id) from public.session_records)
+    );
+end;
+$$;
+
+create or replace function public.admin_clear_data(p_password text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+    v_count bigint;
+begin
+    perform geriyay_private.check_password(p_password);
+    delete from public.session_records where true;
+    get diagnostics v_count = row_count;
+    return jsonb_build_object('status', 'success', 'deleted', v_count);
+end;
+$$;
+
+-- Yetkiler: yalnızca bu beş fonksiyon dışarıya açık; yardımcılar kapalı.
+revoke all on all functions in schema geriyay_private from public, anon, authenticated;
+revoke all on function public.submit_session(jsonb) from public;
+revoke all on function public.admin_login(text) from public;
+revoke all on function public.admin_get_sessions(text) from public;
+revoke all on function public.admin_storage_status(text) from public;
+revoke all on function public.admin_clear_data(text) from public;
+grant execute on function public.submit_session(jsonb) to anon, authenticated;
+grant execute on function public.admin_login(text) to anon, authenticated;
+grant execute on function public.admin_get_sessions(text) to anon, authenticated;
+grant execute on function public.admin_storage_status(text) to anon, authenticated;
+grant execute on function public.admin_clear_data(text) to anon, authenticated;

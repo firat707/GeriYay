@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lisansüstü Araştırma Metodolojisi • Geri Yayılımlı Öğrenme Deneyi</title>
-    <link rel="stylesheet" href="style.css?v=4.9">
+    <link rel="stylesheet" href="style.css?v=5.0">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Crimson+Pro:ital,wght@0,400;0,600;0,700;1,400&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -41,7 +41,7 @@
                     <p>Bu çalışma, <strong>Lisansüstü Araştırma Yöntemleri Eğitiminde Geri Yayılımlı Öğrenme Modeli: Senaryo Tabanlı Müdahale Araştırması</strong> başlıklı bir araştırma olup, Fırat’ın (2026) Geri Yayılımlı Öğrenme Modelinin lisansüstü araştırma yöntemleri eğitimindeki uygulanabilirliğini ve üç vaka döngüsü boyunca gözlenen öğrenme örüntülerini incelemeyi amaçlamaktadır. Doç. Dr. Hakan KILINÇ tarafından yürütülen bu çalışmada; katılımcıların metodolojik akıl yürütme puanlarının, yazdıkları kural güncellemelerinin ve güven kalibrasyonlarının döngüler boyunca değişimi değerlendirilecektir.</p>
                     <ul>
                         <li>Bu çalışmaya katılımınız tamamen gönüllülük esasına dayanmaktadır.</li>
-                        <li>Araştırma kapsamında, Hugging Face Spaces üzerinde sunulan <em>Geri Yayılımlı Öğrenme Laboratuvarı</em> web uygulaması aracılığıyla lisansüstü eğitim düzeyiniz, anabilim dalınız/programınız ve metodoloji/tez aşamanıza ilişkin demografik bilgiler ile vaka değerlendirmelerine yönelik açık uçlu, çoktan seçmeli ve Likert tipi sorulardan oluşan veriler toplanacaktır.</li>
+                        <li>Araştırma kapsamında, <em>Geri Yayılımlı Öğrenme Laboratuvarı</em> çevrim içi web uygulaması aracılığıyla lisansüstü eğitim düzeyiniz, anabilim dalınız/programınız ve metodoloji/tez aşamanıza ilişkin demografik bilgiler ile vaka değerlendirmelerine yönelik açık uçlu, çoktan seçmeli ve Likert tipi sorulardan oluşan veriler toplanacaktır.</li>
                         <li>İsminizi yazmanız veya kimliğinizi ortaya koyacak herhangi bir bilgi vermeniz gerekmemektedir; katılımcı kimlikleri gizli tutulacaktır.</li>
                         <li>Elde edilen veriler yalnızca bilimsel amaçlar doğrultusunda kullanılacak, çalışmanın amacı dışında veya başka bir araştırmada değerlendirilmeyecek ve açık yazılı izniniz olmaksızın üçüncü kişilerle paylaşılmayacaktır.</li>
                         <li>Talep etmeniz durumunda sizden toplanan verileri inceleme hakkınız saklıdır.</li>
@@ -539,28 +539,13 @@
         </div>
 
         <div class="researcher-dashboard-grid">
-            <!-- Google Sheets Integration Banner -->
-            <div class="admin-panel-card" style="margin-bottom: 20px; border-left: 4px solid var(--success-green);">
-                <div class="card-top-flex" style="margin-bottom: 10px;">
-                    <div>
-                        <span class="admin-badge" style="color: var(--success-green);">🟢 SUNUCU TARAFLI GOOGLE SHEETS AKTARIMI</span>
-                        <h3>Google E-Tablolar (Sheets) Webhook Bağlantısı</h3>
-                        <p>Webhook adresi tarayıcılarda tutulmaz; <code>GOOGLE_SHEET_WEBHOOK_URL</code> HF Secret olarak tanımlanır ve her seans sunucudan iletilir.</p>
-                    </div>
-                    <div>
-                        <button id="btn-test-sheet-url" class="btn-academic-secondary" style="padding: 8px 14px; font-size: 0.82rem; white-space: nowrap;">📡 Test Verisi Gönder</button>
-                    </div>
-                </div>
-                <p id="sheet-status-text" style="font-size: 0.85rem; color: var(--text-muted);">Durum kontrol ediliyor…</p>
-            </div>
-
             <!-- Data Management -->
             <div class="admin-panel-card" style="border-left: 4px solid var(--accent-red);">
                 <div class="card-top-flex">
                     <div>
                         <span class="admin-badge" style="color: var(--accent-red);">⚠️ DİKKAT: VERİTABANI SIFIRLAMA</span>
                         <h3>Araştırma Veritabanını Temizle</h3>
-                        <p>Sunucudaki (app.py) tüm seans kayıtlarını kalıcı olarak siler.</p>
+                        <p>Veri tabanındaki (Supabase) tüm seans kayıtlarını kalıcı olarak siler.</p>
                     </div>
                     <div>
                         <button id="btn-clear-all-data" class="btn-danger-outline" style="border-color: var(--accent-red); color: var(--accent-red); padding: 8px 16px; font-size: 0.82rem; font-weight: 600; cursor: pointer; background: transparent; border-radius: var(--radius-sm);">🚨 Tüm Verileri Sıfırla</button>
@@ -646,6 +631,7 @@
         </div>
     </div>
 
-    <script src="app.js?v=4.9"></script>
+    <script src="config.js?v=5.0"></script>
+    <script src="app.js?v=5.0"></script>
 </body>
 </html>

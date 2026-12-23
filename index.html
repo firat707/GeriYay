@@ -43,7 +43,7 @@
                         <li>Bu çalışmaya katılımınız tamamen gönüllülük esasına dayanmaktadır.</li>
                         <li>Araştırma kapsamında, <em>Geri Yayılımlı Öğrenme Laboratuvarı</em> çevrim içi web uygulaması aracılığıyla lisansüstü eğitim düzeyiniz, anabilim dalınız/programınız ve metodoloji/tez aşamanıza ilişkin demografik bilgiler ile vaka değerlendirmelerine yönelik açık uçlu, çoktan seçmeli ve Likert tipi sorulardan oluşan veriler toplanacaktır.</li>
                         <li>İsminizi yazmanız veya kimliğinizi ortaya koyacak herhangi bir bilgi vermeniz gerekmemektedir; katılımcı kimlikleri gizli tutulacaktır.</li>
-                        <li>Onayınızdan sonra yazdığınız yanıtlar ve seçimleriniz, anketi göndermeden önce de araştırma veri tabanına otomatik kaydedilir. Sekmeyi kapatırsanız yarım kalan yanıtlarınız taslak olarak saklanır. Araştırmadan çekilmek ve taslaklarınız dahil tüm verilerinizi sildirmek için anonim katılımcı kodunuzla hakankilinc@anadolu.edu.tr adresine yazabilirsiniz.</li>
+                        <li>Çalışmaya başlama, kaydederek ara verme ve geri dönme zamanlarınız, mola sayısı ve süresini ölçmek için kaydedilir. Onayınızdan sonra yazdığınız yanıtlar ve seçimleriniz, anketi göndermeden önce de araştırma veri tabanına otomatik kaydedilir. Sekmeyi kapatırsanız yarım kalan yanıtlarınız taslak olarak saklanır. Araştırmadan çekilmek ve taslaklarınız dahil tüm verilerinizi sildirmek için anonim katılımcı kodunuzla hakankilinc@anadolu.edu.tr adresine yazabilirsiniz.</li>
                         <li>Elde edilen veriler yalnızca bilimsel amaçlar doğrultusunda kullanılacak, çalışmanın amacı dışında veya başka bir araştırmada değerlendirilmeyecek ve açık yazılı izniniz olmaksızın üçüncü kişilerle paylaşılmayacaktır.</li>
                         <li>Talep etmeniz durumunda sizden toplanan verileri inceleme hakkınız saklıdır.</li>
                         <li>Talep etmeniz durumunda araştırma sonuçlarına erişim hakkınız bulunmaktadır.</li>
@@ -453,7 +453,15 @@
             Veritabanı konumu kontrol ediliyor…
         </div>
 
-                <!-- Researcher Dashboard Stats -->
+        <details class="admin-panel-card" style="padding:16px;margin-bottom:20px">
+            <summary style="cursor:pointer;font-weight:600">Katılımcı molaları</summary>
+            <p>Yalnızca kaydederek verilen molalar sayılır. Toplam süreye dönüşü kaydedilen molalar dahildir. İzleme başlamadan önceki oturumlar kapsam dışıdır.</p>
+            <button id="break-refresh" class="btn-admin-export">Yenile</button>
+            <button id="break-csv" class="btn-admin-export">Mola özeti CSV</button>
+            <button id="break-json" class="btn-admin-export">Mola ayrıntıları JSON</button>
+            <div id="break-report" style="overflow:auto;max-height:360px" aria-live="polite"></div>
+        </details>
+        <!-- Researcher Dashboard Stats -->
         <div class="researcher-dashboard-stats" style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 15px; margin-bottom: 20px;">
             <div class="admin-panel-card" style="padding: 15px;">
                 <h5 style="color: var(--text-muted); font-size: 0.75rem; text-transform: uppercase; margin-bottom: 5px;">Toplam Katılımcı</h5>
@@ -635,6 +643,6 @@
     </div>
 
     <script src="config.js?v=5.0"></script>
-    <script src="app.js?v=5.2"></script>
+    <script src="app.js?v=5.3"></script>
 </body>
 </html>

@@ -69,3 +69,13 @@ Onam ekranındaki araştırmacı düğmesi, `Alt+Shift+A` kısayolu veya adres �
 * Her döngü kaydının kimliği (`client_record_id`) katılımcı + deneme + vaka + döngüden oluşur; anket gönder düğmesi kayıt sürerken kilitlenir ve aynı döngünün yeniden gönderimi veri tabanında tek kayda indirgenir. Veri tabanındaki asıl tekilleştirme anahtarı **katılımcı + vaka + döngü**dür: deneme kimliği değişse bile aynı döngü tek satır olarak saklanır ve ilk gelen kayıt korunur. Böylece tekrarlanan yedek gönderimleri veri setini şişirmez.
 * Otomatik rubrik puanı yalnızca anlık geri bildirim içindir. Hakem doğrulaması için ham `learner_output` metinleri CSV/JSON çıktısında korunur; iki bağımsız kodlayıcının rubrik puanları üzerinden Cohen's Kappa analizi dışarıda yapılabilir.
 * Veri tabanı kaydı 4 denemeli yapılır (her deneme 30 sn zaman aşımlı). Başarısız olursa veri tarayıcıda yedek kuyruğa alınır ve bağlantı geri geldiğinde otomatik gönderilir. Başarısız kayıt için asla "başarılı" mesajı gösterilmez; başarılı kayıtta da her döngüde açılır pencere (alert) çıkmaz, durum aşama kartında satır içi gösterilir.
+
+## Katılımcı molaları
+
+Yayın öncesinde güncel `supabase/schema.sql` dosyasını SQL Editor'da yeniden çalıştırın. `public.study_breaks` tablosunda her yeni onamlı başlangıç için bir `start`, her başarılı “Kaydet ve sonra devam et” işlemi için bir `pause` satırı oluşur. Katılımcı verilerini silerken bu tabloyu da katılımcı koduyla temizleyin. Yönetim panelindeki tüm verileri silme işlemi bu tabloyu da kapsar.
+
+Araştırmacı panelinde **Katılımcı molaları** bölümünü açın. Mola özeti CSV dosyasını ana veriyle `participant_id` üzerinden eşleştirin. Aynı kodla birden fazla deneme birleştirilir. Katılımcı toplamlarını döngüler üzerinden tekrar toplamayın. JSON dosyası her molanın denemesini, vakasını, döngüsünü, aşamasını, zamanlarını ve saniye cinsinden süresini içerir.
+
+* `took_break` ara verenlerde 1, izlenen ama ara vermeyenlerde 0 olur. Önceki sürümden izlenmeyen katılımcılar eksik veri sayılmalıdır.
+* `break_count` tüm kaydedilmiş molaları, `resume_count` eşleşen dönüşleri, `open_count` dönüş kaydı olmayanları sayar. Sayfa yenileme, odak kaybı ve sekme değiştirme dahil değildir.
+* `total_break_sec` yalnızca tamamlanmış molaları toplar. Açık molaların süresi JSON'da null olur. Süreler cihaz saatine dayanır. Saat değişikliği ölçümü etkileyebilir. Çevrimdışı olaylar aynı tarayıcıda yeniden denenir. Tarayıcı verileri silinirse gönderilmemiş olaylar kaybolabilir.

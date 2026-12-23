@@ -679,6 +679,7 @@ document.addEventListener('DOMContentLoaded', () => {
     inputPartId.value = participant.id;
     bindAllEvents();
     initializeSessionRecovery();
+    retryBreaks();
     flushPendingQueue();
 });
 
@@ -1030,12 +1031,41 @@ function scheduleDraft() {
     if (!draftTimer) draftTimer = setTimeout(saveCheckpoint, 1000);
 }
 
-function saveCheckpoint(leaving = false) {
+const BREAK_PREFIX = 'geriyay_break_v1:';
+
+function newBreakEvent(kind) {
+    return { id: crypto.randomUUID(), kind, participantId: participant.id, attemptId,
+        scenarioId: currentScenario.id, epoch: currentEpoch, phase: currentPhase, startedAt: Date.now() };
+}
+
+// Başlangıç ve dönüş farklı kuyruk anahtarlarında, sunucuda aynı satırda tutulur.
+async function sendBreak(event) {
+    const key = BREAK_PREFIX + event.id + (event.resumedAt ? ':end' : ':start');
+    try { localStorage.setItem(key, JSON.stringify(event)); } catch (err) {
+        console.warn('Mola kuyruğuna yazılamadı', err);
+    }
+    const result = await callRpc('record_study_break', { p: event }, 15000, true);
+    if (result.ok) {
+        try { localStorage.removeItem(key); } catch (err) {}
+    } else console.warn('Mola kaydı gönderilemedi', result.error);
+}
+
+function retryBreaks(clear = false) {
+    try {
+        for (const key of Object.keys(localStorage).filter(k => k.startsWith(BREAK_PREFIX))) {
+            if (clear) localStorage.removeItem(key);
+            else sendBreak(JSON.parse(localStorage.getItem(key)));
+        }
+    } catch (err) { console.warn('Mola kuyruğu okunamadı', err); }
+}
+
+function saveCheckpoint(leaving = false, pendingBreak = null) {
     if (!sessionActive) return;
     try {
         clearTimeout(draftTimer);
         draftTimer = null;
         const checkpoint = {
+            pendingBreak,
             solvedLayer: bpCurrentSolvedLayer,
             bpLayerTimes,
             layerElapsedMs: currentPhase === 3 ? activeNow() - bpLayerStartTime : 0,
@@ -1075,7 +1105,7 @@ function saveCheckpoint(leaving = false) {
             savedAt: Date.now()
         };
         if (!surveySubmitted && draftId && (draftDirty || currentPhase > 1 || checkpoint.learnerOutput)) {
-            const { sessionLogs: previousCycles, participant: person, ...answers } = checkpoint;
+            const { pendingBreak: localBreak, sessionLogs: previousCycles, participant: person, ...answers } = checkpoint;
             const p = { ...answers, participantId: person.id, educationLevel: person.level,
                 priorExperience: person.experience, department: person.department,
                 scenarioId: currentScenario.id, epoch: currentEpoch };
@@ -1102,12 +1132,13 @@ function pauseStudy() {
     if (!confirm('Yanıtlarınız bu tarayıcıda saklanacak. Bu profili kullanan kişiler yanıtlarınıza erişebilir. Aynı cihaz ve tarayıcıdan devam etmek için kaydedilsin mi?')) return;
     const previous = rememberProgress;
     rememberProgress = true;
-    const saved = saveCheckpoint(true);
+    const saved = saveCheckpoint(true, newBreakEvent('pause'));
     if (!saved) {
         rememberProgress = previous;
         alert('Bu tarayıcıya kaydedilemedi. Sekmeyi kapatmayın. Tarayıcının depolama izinlerini ve boş alanı kontrol edin.');
         return;
     }
+    sendBreak(saved.pendingBreak);
     sessionActive = false;
     modalSurvey.classList.add('hidden');
     switchView('consent');
@@ -1171,7 +1202,12 @@ function initializeSessionRecovery(saved = null) {
 }
 
 function applyResume() {
-    if (!resumeState) return;
+    if (!resumeState || sessionActive) return;
+    const paused = resumeState.pendingBreak;
+    if (paused) {
+        sendBreak({ ...paused, resumedAt: Math.max(paused.startedAt, Date.now()) });
+        resumeState.pendingBreak = null;
+    }
     surveyCompletedAtActive = 0;
     sessionActive = true;
     markInteraction(true);
@@ -1832,6 +1868,9 @@ function showSchemaPhase() {
 }
 
 function bindAllEvents() {
+    for (const format of ['refresh','csv','json']) {
+        document.getElementById('break-' + format).addEventListener('click', () => showBreakReport(format));
+    }
     document.querySelectorAll('[data-pause-study]').forEach(btn => btn.addEventListener('click', pauseStudy));
     for (const field of [studentForwardInput, schemaNewInputEl, confidenceRange, postConfidenceRange, formSurvey]) {
         field?.addEventListener('input', scheduleDraft);
@@ -1858,6 +1897,7 @@ function bindAllEvents() {
         // Onam formunu okuma süresi ilk döngünün geçiş süresi olarak toplam süreye eklenir.
         pendingTransitionSec = Math.max(0, (activeNow() - transitionStartedAtActive) / 1000);
         loadScenarioEpoch(scenarioOrder[0], 0);
+        sendBreak(newBreakEvent('start'));
         switchView('study');
     });
 
@@ -2205,6 +2245,7 @@ function bindAllEvents() {
                     sessionLogs = [];
                     localStorage.removeItem('research_local_sessions');
                     localStorage.removeItem(PENDING_KEY);
+                    retryBreaks(true);
                     await updateResearcherDashboard();
                     alert(`Tüm veriler başarıyla silindi (${result.data && result.data.deleted != null ? result.data.deleted : 0} kayıt).`);
                 } else {
@@ -2281,9 +2322,10 @@ function bindAllEvents() {
         event.returnValue = '';
     });
 
-    window.addEventListener('online', () => { flushPendingQueue(); if (draftDirty) saveCheckpoint(); });
+    window.addEventListener('online', () => { retryBreaks(); flushPendingQueue(); if (draftDirty) saveCheckpoint(); });
     // Bağlantı düzelmişse yedek kuyruğu düzenli olarak sınırlı biçimde yeniden dene.
     setInterval(() => {
+        if (document.visibilityState === 'visible') retryBreaks();
         if (document.visibilityState === 'visible' && getPendingSessions().length) {
             flushPendingQueue();
         }
@@ -2577,7 +2619,50 @@ function renderAnalytics(records) {
     });
 }
 
+async function showBreakReport(format) {
+    const output = document.getElementById('break-report');
+    output.textContent = 'Mola kayıtları yükleniyor…';
+    const result = await adminRpc('admin_get_breaks');
+    if (!result.ok || !Array.isArray(result.data)) {
+        output.textContent = 'Mola verileri alınamadı. Bağlantıyı ve Supabase şema güncellemesini kontrol edin.';
+        return;
+    }
+    const rows = result.data;
+    if (!rows.length) {
+        output.textContent = 'Henüz izlenen oturum yok.';
+        return;
+    }
+    const duration = sec => {
+        const n = Math.floor(sec);
+        return [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60]
+            .map(v => String(v).padStart(2, '0')).join(':');
+    };
+    output.innerHTML = '<table style="width:100%;text-align:left"><thead><tr>' +
+        '<th>Katılımcı</th><th>Ara verdi</th><th>Mola</th><th>Dönüş</th><th>Dönüş kaydı yok</th><th>Toplam (sa:dk:sn)</th><th>Molalar</th>' +
+        '</tr></thead><tbody>' + rows.map(row => {
+            const details = row.breaks.map(b => {
+                const start = new Date(b.started_at).toLocaleString('tr-TR');
+                return start + ' · ' + (b.resumed_at ? duration(b.duration_sec) : 'Dönüş kaydı yok');
+            }).join('<br>');
+            return '<tr><td>' + escapeHtml(row.participant_id) + '</td><td>' + (row.took_break ? 'Evet' : 'Hayır') +
+                '</td><td>' + row.break_count + '</td><td>' + row.resume_count + '</td><td>' + row.open_count +
+                '</td><td>' + duration(row.total_break_sec) + '</td><td>' + (details || '—') + '</td></tr>';
+        }).join('') + '</tbody></table>';
+    if (format === 'json') {
+        downloadFile(JSON.stringify(rows, null, 2), 'GeriYay_Molalar.json', 'application/json');
+    } else if (format === 'csv') {
+        const lines = ['participant_id,took_break,break_count,resume_count,open_count,total_break_sec'];
+        for (const row of rows) {
+            const id = row.participant_id.replace(/^([=+@-])/, "'$1").replace(/"/g, '""');
+            lines.push(['"' + id + '"', Number(row.took_break), row.break_count, row.resume_count,
+                row.open_count, row.total_break_sec].join(','));
+        }
+        downloadFile('\uFEFF' + lines.join('\r\n'), 'GeriYay_Molalar.csv', 'text/csv;charset=utf-8');
+    }
+}
+
 async function updateResearcherDashboard() {
+    showBreakReport();
     let allRecords = dedupeRecords([...sessionLogs]);
 
     // Try to fetch all central server records if available

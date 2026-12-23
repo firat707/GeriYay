@@ -241,12 +241,70 @@ begin
 end;
 $$;
 
+-- Her başlangıç ve her bilinçli mola için ayrı bir kimlik.
+create table if not exists public.study_breaks (
+    event_id uuid primary key,
+    participant_id text not null,
+    attempt_id text not null,
+    kind text not null check (kind in ('start','pause')),
+    scenario_id text not null,
+    epoch integer not null,
+    phase integer not null,
+    started_at timestamptz not null,
+    resumed_at timestamptz,
+    received_at timestamptz not null default now(),
+    check (resumed_at is null or (kind = 'pause' and resumed_at >= started_at))
+);
+alter table public.study_breaks enable row level security;
+revoke all on public.study_breaks from public, anon, authenticated;
+
+create or replace function public.record_study_break(p jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+    insert into public.study_breaks as b
+        (event_id, participant_id, attempt_id, kind, scenario_id, epoch, phase, started_at, resumed_at)
+    values ((p->>'id')::uuid, left(nullif(trim(p->>'participantId'),''),128),
+        left(nullif(p->>'attemptId',''),128), p->>'kind', left(p->>'scenarioId',128),
+        (p->>'epoch')::integer, (p->>'phase')::integer,
+        to_timestamp((p->>'startedAt')::bigint / 1000.0),
+        to_timestamp((p->>'resumedAt')::bigint / 1000.0))
+    on conflict (event_id) do update set resumed_at = excluded.resumed_at
+    where b.resumed_at is null and excluded.resumed_at is not null
+      and b.participant_id = excluded.participant_id and b.attempt_id = excluded.attempt_id
+      and b.started_at = excluded.started_at and b.kind = 'pause';
+    return jsonb_build_object('status','success');
+end;
+$$;
+
+create or replace function public.admin_get_breaks(p_password text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+begin
+    perform geriyay_private.check_password(p_password);
+    return coalesce((select jsonb_agg(to_jsonb(t) order by participant_id) from (
+        select participant_id, bool_or(kind='pause') as took_break,
+            count(*) filter (where kind='pause') as break_count,
+            count(resumed_at) as resume_count,
+            count(*) filter (where kind='pause' and resumed_at is null) as open_count,
+            coalesce(sum(extract(epoch from resumed_at - started_at)),0) as total_break_sec,
+            coalesce(jsonb_agg(jsonb_build_object('attempt_id',attempt_id,'scenario_id',scenario_id,
+                'epoch',epoch,'phase',phase,'started_at',started_at,'resumed_at',resumed_at,
+                'duration_sec',extract(epoch from resumed_at - started_at)) order by started_at)
+                filter (where kind='pause'),'[]'::jsonb) as breaks
+        from public.study_breaks group by participant_id
+    ) t),'[]'::jsonb);
+end;
+$$;
+
+revoke all on function public.record_study_break(jsonb), public.admin_get_breaks(text) from public;
+grant execute on function public.record_study_break(jsonb), public.admin_get_breaks(text) to anon, authenticated;
+
 create or replace function public.admin_clear_data(p_password text)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
     v_count bigint;
 begin
     perform geriyay_private.check_password(p_password);
+    delete from public.study_breaks where true;
     delete from public.session_drafts where true;
     delete from public.session_records where true;
     get diagnostics v_count = row_count;

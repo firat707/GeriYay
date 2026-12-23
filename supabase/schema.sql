@@ -5,8 +5,8 @@
 --
 -- Güvenlik modeli:
 --   * Tarayıcıdaki genel (publishable/anon) anahtar tablolara DOĞRUDAN erişemez.
---   * Katılımcılar yalnızca submit_session() ile kayıt EKLEYEBİLİR; okuyamaz,
---     değiştiremez, silemez.
+--   * Katılımcılar submit_session() ile sonuç ekler, save_session_draft() ile taslak yazar; okuyamaz,
+--     sonuçları değiştiremez, silemez.
 --   * Okuma/dışa aktarma/silme yalnızca araştırmacı şifresiyle çalışan
 --     admin_*() fonksiyonlarıyla yapılır. Şifre bcrypt özeti olarak saklanır.
 -- =============================================================================
@@ -104,6 +104,48 @@ $$;
 -- -----------------------------------------------------------------------------
 -- Katılımcı kaydı (tarayıcıdan çağrılır)
 -- -----------------------------------------------------------------------------
+-- Taslaklar analizlerden ayrı tutulur. Rastgele UUID yalnızca aynı taslağı günceller.
+create table if not exists public.session_drafts (
+    draft_id uuid primary key,
+    participant_id text not null,
+    scenario_id text not null,
+    epoch integer not null,
+    revision bigint not null,
+    answers jsonb not null,
+    updated_at timestamptz not null default now()
+);
+create index if not exists session_drafts_cycle on public.session_drafts(participant_id, scenario_id, epoch);
+alter table public.session_drafts enable row level security;
+revoke all on public.session_drafts from public, anon, authenticated;
+
+create or replace function public.save_session_draft(p jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+    v_participant text := left(nullif(trim(p ->> 'participantId'), ''), 128);
+    v_scenario text := left(nullif(trim(p ->> 'scenarioId'), ''), 128);
+    v_epoch integer := geriyay_private.int(p, 'epoch');
+begin
+    if v_participant is null or v_scenario is null or v_epoch is null
+       or octet_length(p::text) > 200000 then
+        raise exception 'Geçersiz taslak';
+    end if;
+    -- Son gönderimle yarışan veya sonradan ulaşan istekler taslağı geri getirmesin.
+    perform pg_advisory_xact_lock(hashtext(v_participant), hashtext(v_scenario || ':' || v_epoch));
+    if not exists (select from public.session_records
+                   where participant_id=v_participant and scenario_id=v_scenario and epoch=v_epoch) then
+        insert into public.session_drafts as d (draft_id, participant_id, scenario_id, epoch, revision, answers)
+        values ((p->>'draftId')::uuid, v_participant, v_scenario, v_epoch, (p->>'revision')::bigint, p)
+        on conflict (draft_id) do update
+        set answers=excluded.answers, revision=excluded.revision, updated_at=clock_timestamp()
+        where d.revision < excluded.revision and d.participant_id=v_participant
+          and d.scenario_id=v_scenario and d.epoch=v_epoch;
+    end if;
+    return jsonb_build_object('status','success');
+end;
+$$;
+revoke all on function public.save_session_draft(jsonb) from public;
+grant execute on function public.save_session_draft(jsonb) to anon, authenticated;
+
 create or replace function public.submit_session(p jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
@@ -115,6 +157,10 @@ begin
     if v_participant is null or v_scenario is null or v_epoch is null then
         raise exception 'participantId, scenarioId ve epoch zorunludur' using errcode = '22023';
     end if;
+
+    perform pg_advisory_xact_lock(hashtext(v_participant), hashtext(v_scenario || ':' || v_epoch));
+    delete from public.session_drafts
+    where participant_id=v_participant and scenario_id=v_scenario and epoch=v_epoch;
 
     insert into public.session_records (
         client_record_id, participant_id, education_level, prior_experience, department,
@@ -201,13 +247,14 @@ declare
     v_count bigint;
 begin
     perform geriyay_private.check_password(p_password);
+    delete from public.session_drafts where true;
     delete from public.session_records where true;
     get diagnostics v_count = row_count;
     return jsonb_build_object('status', 'success', 'deleted', v_count);
 end;
 $$;
 
--- Yetkiler: yalnızca bu beş fonksiyon dışarıya açık; yardımcılar kapalı.
+-- Yetkiler: yalnızca katılımcı ve yönetim fonksiyonları dışarıya açık; yardımcılar kapalı.
 revoke all on all functions in schema geriyay_private from public, anon, authenticated;
 revoke all on function public.submit_session(jsonb) from public;
 revoke all on function public.admin_login(text) from public;

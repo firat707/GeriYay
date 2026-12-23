@@ -1018,6 +1018,8 @@ function validateAcademicText(text, label, copySources = [], strictCopy = false)
     return true;
 }
 
+const PAUSED_KEY = ACTIVE_SESSION_KEY + '_paused';
+let rememberProgress = false;
 let draftId, draftTimer, draftDirty = false;
 let revision = 0;
 
@@ -1034,6 +1036,11 @@ function saveCheckpoint(leaving = false) {
         clearTimeout(draftTimer);
         draftTimer = null;
         const checkpoint = {
+            solvedLayer: bpCurrentSolvedLayer,
+            bpLayerTimes,
+            layerElapsedMs: currentPhase === 3 ? activeNow() - bpLayerStartTime : 0,
+            ruleSaved: !!currentUpdatedRule,
+            surveyElapsedMs: surveyOpenedAt ? activeNow() - surveyOpenedAt : 0,
             draftId, revision: ++revision,
             paasEffort: document.querySelector('input[name="paas_effort"]:checked')?.value || null,
             epistemicClarity: document.querySelector('input[name="clarity"]:checked')?.value || null,
@@ -1078,13 +1085,42 @@ function saveCheckpoint(leaving = false) {
                 if (!result.ok) console.warn('Taslak gönderilemedi:', result.error);
             });
         }
-        sessionStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(checkpoint));
+        const data = JSON.stringify(checkpoint);
+        try { sessionStorage.setItem(ACTIVE_SESSION_KEY, data); } catch (err) {
+            console.warn('Sekme kaydı yapılamadı', err);
+        }
+        if (rememberProgress) localStorage.setItem(PAUSED_KEY, data);
+        return checkpoint;
     } catch (err) {
         console.warn('Oturum kontrol noktası kaydedilemedi:', err);
     }
 }
 
+function pauseStudy() {
+    if (!sessionActive) return;
+    if (surveySubmitting) return alert('Gönderim sürüyor. Lütfen tamamlanmasını bekleyin.');
+    if (!confirm('Yanıtlarınız bu tarayıcıda saklanacak. Bu profili kullanan kişiler yanıtlarınıza erişebilir. Aynı cihaz ve tarayıcıdan devam etmek için kaydedilsin mi?')) return;
+    const previous = rememberProgress;
+    rememberProgress = true;
+    const saved = saveCheckpoint(true);
+    if (!saved) {
+        rememberProgress = previous;
+        alert('Bu tarayıcıya kaydedilemedi. Sekmeyi kapatmayın. Tarayıcının depolama izinlerini ve boş alanı kontrol edin.');
+        return;
+    }
+    sessionActive = false;
+    modalSurvey.classList.add('hidden');
+    switchView('consent');
+    initializeSessionRecovery(saved);
+    resumeBannerDetail.textContent = 'İlerlemeniz bu tarayıcıya kaydedildi. Sekmeyi kapatabilirsiniz. Devam etmek için bu sayfayı aynı tarayıcı profilinde açın. ' + resumeBannerDetail.textContent;
+    resumeBanner.scrollIntoView({ block: 'center' });
+}
+
 function clearCheckpoint() {
+    if (rememberProgress) {
+        try { localStorage.removeItem(PAUSED_KEY); } catch (err) {}
+        rememberProgress = false;
+    }
     try { sessionStorage.removeItem(ACTIVE_SESSION_KEY); } catch (err) {}
 }
 
@@ -1096,14 +1132,21 @@ function hasResumableProgress(saved) {
     return String(saved.learnerOutput || '').trim().length >= 20;
 }
 
-function initializeSessionRecovery() {
-    let saved = null;
-    try { saved = JSON.parse(sessionStorage.getItem(ACTIVE_SESSION_KEY) || 'null'); } catch (err) {}
-    if (!saved || !saved.savedAt || Date.now() - saved.savedAt > 7 * 24 * 60 * 60 * 1000) {
+function initializeSessionRecovery(saved = null) {
+    let persisted;
+    try { persisted = JSON.parse(localStorage.getItem(PAUSED_KEY)); } catch (err) {}
+    if (persisted?.savedAt) {
+        rememberProgress = true;
+        if (!saved) saved = persisted;
+    }
+    if (!saved) {
+        try { saved = JSON.parse(sessionStorage.getItem(ACTIVE_SESSION_KEY)); } catch (err) {}
+    }
+    if (!saved || !saved.savedAt || (!rememberProgress && Date.now() - saved.savedAt > 7 * 24 * 60 * 60 * 1000)) {
         clearCheckpoint();
         return;
     }
-    if (!hasResumableProgress(saved)) {
+    if (!rememberProgress && !hasResumableProgress(saved)) {
         clearCheckpoint();
         return;
     }
@@ -1123,11 +1166,13 @@ function initializeSessionRecovery() {
 
     const scenIdx = scenarioOrder.indexOf(saved.scenarioKey);
     resumeBannerDetail.textContent = `Vaka ${scenIdx + 1}, Döngü ${(saved.epochIndex || 0) + 1}, Aşama ${saved.phase}.`;
+    document.getElementById('consent-card-main').classList.add('hidden');
     resumeBanner.classList.remove('hidden');
 }
 
 function applyResume() {
     if (!resumeState) return;
+    surveyCompletedAtActive = 0;
     sessionActive = true;
     markInteraction(true);
     resumeBanner.classList.add('hidden');
@@ -1139,8 +1184,11 @@ function applyResume() {
 }
 
 function discardResume() {
+    if (!confirm('Bu tarayıcıdaki devam kaydı silinecek. Yeni oturum başlatılsın mı?')) return;
+    document.getElementById('consent-card-main').classList.remove('hidden');
     clearCheckpoint();
     resumeState = null;
+    document.getElementById('check-consent-agree').checked = false;
     participant.id = generateParticipantId();
     participant.level = 'Doktora';
     participant.experience = 'Tez';
@@ -1437,6 +1485,7 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
     phaseStartTime = activeNow();
     currentLearnerOutput = '';
     currentUpdatedRule = '';
+    bpCurrentSolvedLayer = 4;
     tabSwitchCount = 0;
     hiddenTimeSec = 0;
     hiddenStartedAt = document.visibilityState === 'hidden' ? Date.now() : 0;
@@ -1475,7 +1524,7 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
         tabSwitchCount = resumeOpts.tabSwitchCount || 0;
         hiddenTimeSec = resumeOpts.hiddenTimeSec || 0;
         epochAwaySec = resumeOpts.epochAwaySec || 0;
-        epochWallStartedAt = resumeOpts.epochWallStartedAt || Date.now();
+        epochWallStartedAt = Date.now() - Math.max(0, resumeOpts.savedAt - (resumeOpts.epochWallStartedAt || resumeOpts.savedAt));
         currentPreConfidence = parseInt(resumeOpts.preConfidence) || 1;
         confidenceRange.value = currentPreConfidence;
         confidenceValDisplay.textContent = `${currentPreConfidence} / 10 (${getConfidenceDescription(currentPreConfidence)})`;
@@ -1498,8 +1547,17 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
             dissonanceTimeSec = resumeOpts.dissonanceTimeSec || 0;
             showLossPhase();
             if (resumedPhase >= 3) {
-                setupInteractiveBackprop();
+                setupInteractiveBackprop(resumeOpts.solvedLayer);
                 updatePhaseUI(3);
+                bpLayerTimes = resumeOpts.bpLayerTimes || bpLayerTimes;
+                bpLayerStartTime = activeNow() - (resumeOpts.layerElapsedMs || 0);
+                const groups = [bpQ0Options, bpQ1Options, bpQ2Options, bpQ3Options];
+                for (let n = 3; n >= 0 && n >= resumeOpts.solvedLayer; n--) {
+                    groups[n].querySelectorAll('button').forEach(button => {
+                        button.disabled = true;
+                    });
+                    onLayerSolved(n);
+                }
             }
             if (resumedPhase >= 4) {
                 showSchemaPhase();
@@ -1518,7 +1576,17 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
                 postConfidenceRange.dispatchEvent(new Event('input'));
             }
         }
+        if (resumedPhase === 4 && resumeOpts.ruleSaved && !surveySubmitted) {
+            currentUpdatedRule = schemaNewInputEl.value.trim();
+            schemaNewInputEl.disabled = true;
+            if (postConfidenceRange) postConfidenceRange.disabled = true;
+            btnUpdateWeight.classList.add('hidden');
+            btnOpenSurvey.classList.remove('hidden');
+            modalSurvey.classList.remove('hidden');
+            surveyOpenedAt = activeNow() - (resumeOpts.surveyElapsedMs || 0);
+        }
         phaseStartTime = activeNow() - ((resumeOpts.phaseElapsedSec || 0) * 1000);
+        if (resumedPhase === 2) phase2StartTime = phaseStartTime;
     } else {
         // Yeni döngü: onam ekranı veya önceki döngünün bitişinden bu yana geçen etkin süre.
         currentTransitionSec = pendingTransitionSec;
@@ -1585,12 +1653,12 @@ function shuffleArray(arr) {
     return copy;
 }
 
-function setupInteractiveBackprop() {
+function setupInteractiveBackprop(solvedLayer = 4) {
     const epochData = currentScenario.epochs[currentEpochIndex] || currentScenario.epochs[0];
     const steps = epochData.backpropSteps;
     if (!steps) return;
 
-    bpCurrentSolvedLayer = 4;
+    bpCurrentSolvedLayer = solvedLayer;
     bpLayerTimes = { 3: 0, 2: 0, 1: 0, 0: 0 };
     bpLayerStartTime = activeNow();
     bpSuccessBanner.classList.add('hidden');
@@ -1641,6 +1709,7 @@ function setupLayerStep(layerNum, stepCardEl, qTextEl, qOptionsEl, stepData) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'bp-option-btn';
+        if (opt.correct && layerNum >= bpCurrentSolvedLayer) btn.classList.add('opt-correct');
         btn.innerHTML = `<span style="font-family:'JetBrains Mono',monospace; font-weight:700;">[${String.fromCharCode(65 + idx)}]</span> ${opt.text}`;
         
         btn.addEventListener('click', () => {
@@ -1677,6 +1746,7 @@ function setStepState(cardEl, state) {
 }
 
 function onLayerSolved(layerNum) {
+    bpCurrentSolvedLayer = layerNum;
     if (layerNum === 3) {
         setStepState(bpStep3, 'completed');
         setStepState(bpStep2, 'active');
@@ -1762,6 +1832,7 @@ function showSchemaPhase() {
 }
 
 function bindAllEvents() {
+    document.querySelectorAll('[data-pause-study]').forEach(btn => btn.addEventListener('click', pauseStudy));
     for (const field of [studentForwardInput, schemaNewInputEl, confidenceRange, postConfidenceRange, formSurvey]) {
         field?.addEventListener('input', scheduleDraft);
     }
@@ -1771,6 +1842,7 @@ function bindAllEvents() {
     // 1. Consent Form Submission & Decline
     formConsent.addEventListener('submit', (e) => {
         e.preventDefault();
+        if (resumeState) return;
         participant.id = inputPartId.value.trim().toUpperCase() || generateParticipantId();
         participant.level = inputEduLevel.value;
         participant.department = inputDepartment.value.trim();
@@ -1961,6 +2033,7 @@ function bindAllEvents() {
         }
         
         setTimeout(() => {
+            if (!sessionActive || surveySubmitted || !currentUpdatedRule) return;
             modalSurvey.classList.remove('hidden');
             if (!surveyOpenedAt) surveyOpenedAt = activeNow();
         }, 400);

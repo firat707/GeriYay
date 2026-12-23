@@ -1018,10 +1018,27 @@ function validateAcademicText(text, label, copySources = [], strictCopy = false)
     return true;
 }
 
-function saveCheckpoint() {
+let draftId, draftTimer, draftDirty = false;
+let revision = 0;
+
+function scheduleDraft() {
+    if (!sessionActive || surveySubmitted) return;
+    draftDirty = true;
+    // Sürekli yazarken de en geç bir saniye içinde gönder.
+    if (!draftTimer) draftTimer = setTimeout(saveCheckpoint, 1000);
+}
+
+function saveCheckpoint(leaving = false) {
     if (!sessionActive) return;
     try {
-        sessionStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify({
+        clearTimeout(draftTimer);
+        draftTimer = null;
+        const checkpoint = {
+            draftId, revision: ++revision,
+            paasEffort: document.querySelector('input[name="paas_effort"]:checked')?.value || null,
+            epistemicClarity: document.querySelector('input[name="clarity"]:checked')?.value || null,
+            qualitativeFeedback: surveyQualitative?.value || '',
+            postConfidence: currentPhase >= 4 ? postConfidenceRange?.value : null,
             participant,
             scenarioOrder,
             scenarioKey: currentScenarioKey,
@@ -1049,7 +1066,19 @@ function saveCheckpoint() {
             epochWallStartedAt,
             deviceType,
             savedAt: Date.now()
-        }));
+        };
+        if (!surveySubmitted && draftId && (draftDirty || currentPhase > 1 || checkpoint.learnerOutput)) {
+            const { sessionLogs: previousCycles, participant: person, ...answers } = checkpoint;
+            const p = { ...answers, participantId: person.id, educationLevel: person.level,
+                priorExperience: person.experience, department: person.department,
+                scenarioId: currentScenario.id, epoch: currentEpoch };
+            draftDirty = true;
+            callRpc('save_session_draft', { p }, 15000, leaving).then(result => {
+                if (revision === p.revision && draftId === p.draftId) draftDirty = !result.ok;
+                if (!result.ok) console.warn('Taslak gönderilemedi:', result.error);
+            });
+        }
+        sessionStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(checkpoint));
     } catch (err) {
         console.warn('Oturum kontrol noktası kaydedilemedi:', err);
     }
@@ -1136,7 +1165,7 @@ const DB_CONFIG = window.GERIYAY_CONFIG || {};
 const DB_URL = String(DB_CONFIG.supabaseUrl || '').trim().replace(/\/+$/, '');
 const DB_KEY = String(DB_CONFIG.supabaseKey || '').trim();
 
-async function callRpc(fn, args, timeoutMs = 30000) {
+async function callRpc(fn, args, timeoutMs = 30000, keepalive = false) {
     if (!DB_URL || !DB_KEY) {
         return { ok: false, status: 0, error: 'Veri tabanı bağlantısı yapılandırılmamış (config.js).' };
     }
@@ -1150,6 +1179,7 @@ async function callRpc(fn, args, timeoutMs = 30000) {
             method: 'POST',
             headers,
             body: JSON.stringify(args || {}),
+            keepalive,
             signal: controller.signal
         });
         const data = await response.json().catch(() => null);
@@ -1379,6 +1409,9 @@ function recordPhaseDuration(phaseNumber) {
 }
 
 function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
+    draftId = resumeOpts?.draftId || window.crypto.randomUUID();
+    revision = resumeOpts?.revision || 0;
+    draftDirty = false;
     currentScenarioKey = scenarioKey;
     const scenObj = scenarios[scenarioKey];
     if (!scenObj) return;
@@ -1471,6 +1504,18 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
             if (resumedPhase >= 4) {
                 showSchemaPhase();
                 schemaNewInputEl.value = resumeOpts.updatedRule || '';
+            }
+        }
+        surveySubmitted = !!resumeOpts.surveySubmitted;
+        if (resumedPhase >= 4 && !surveySubmitted) {
+            for (const input of formSurvey.querySelectorAll('input[type="radio"]')) {
+                const value = input.name === 'paas_effort' ? resumeOpts.paasEffort : resumeOpts.epistemicClarity;
+                input.checked = input.value === value;
+            }
+            surveyQualitative.value = resumeOpts.qualitativeFeedback || '';
+            if (resumeOpts.postConfidence && postConfidenceRange) {
+                postConfidenceRange.value = resumeOpts.postConfidence;
+                postConfidenceRange.dispatchEvent(new Event('input'));
             }
         }
         phaseStartTime = activeNow() - ((resumeOpts.phaseElapsedSec || 0) * 1000);
@@ -1615,6 +1660,7 @@ function setupLayerStep(layerNum, stepCardEl, qTextEl, qOptionsEl, stepData) {
                 alert(`⚠️ Metodolojik İtiraz:\n\n${opt.feedback}\n\nLütfen tekrar düşününüz.`);
             }
         });
+        btn.addEventListener('click', () => saveCheckpoint());
         qOptionsEl.appendChild(btn);
     });
 }
@@ -1716,6 +1762,12 @@ function showSchemaPhase() {
 }
 
 function bindAllEvents() {
+    for (const field of [studentForwardInput, schemaNewInputEl, confidenceRange, postConfidenceRange, formSurvey]) {
+        field?.addEventListener('input', scheduleDraft);
+    }
+    formSurvey.addEventListener('change', () => saveCheckpoint());
+    window.addEventListener('pagehide', () => saveCheckpoint(true));
+    setInterval(() => { if (draftDirty && !surveySubmitted) saveCheckpoint(); }, 30000);
     // 1. Consent Form Submission & Decline
     formConsent.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -1879,6 +1931,7 @@ function bindAllEvents() {
 
         recordPhaseDuration(4);
         currentUpdatedRule = typedRule;
+        saveCheckpoint();
 
         // Lock Phase 4 inputs so participant cannot alter them after saving
         schemaNewInputEl.disabled = true;
@@ -1941,6 +1994,7 @@ function bindAllEvents() {
             return;
         }
 
+        saveCheckpoint(true);
         surveySubmitting = true;
         const surveySubmitBtn = formSurvey.querySelector('button[type="submit"]');
         const surveySubmitLabel = surveySubmitBtn ? surveySubmitBtn.textContent : '';
@@ -2144,17 +2198,17 @@ function bindAllEvents() {
             hiddenTimeSec += (Date.now() - hiddenStartedAt) / 1000;
             hiddenStartedAt = 0;
         }
-        saveCheckpoint();
+        saveCheckpoint(document.hidden);
     });
 
     window.addEventListener('beforeunload', (event) => {
         if (!sessionActive) return;
-        saveCheckpoint();
+        saveCheckpoint(true);
         event.preventDefault();
         event.returnValue = '';
     });
 
-    window.addEventListener('online', () => { flushPendingQueue(); });
+    window.addEventListener('online', () => { flushPendingQueue(); if (draftDirty) saveCheckpoint(); });
     // Bağlantı düzelmişse yedek kuyruğu düzenli olarak sınırlı biçimde yeniden dene.
     setInterval(() => {
         if (document.visibilityState === 'visible' && getPendingSessions().length) {

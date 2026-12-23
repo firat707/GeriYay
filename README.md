@@ -29,7 +29,7 @@ Uygulama GitHub Pages üzerinden statik olarak sunulur. Pages sunucu kodu çalı
 
 ### Güvenlik modeli
 * Tarayıcıdaki anahtar herkese açıktır; bu yüzden tablolara doğrudan erişim kapalıdır (RLS açık, politika yok, yetkiler geri alınmış).
-* Katılımcılar yalnızca `submit_session()` fonksiyonuyla **kayıt ekleyebilir**; okuyamaz, değiştiremez, silemez.
+* Katılımcılar `submit_session()` ile sonuç ekler ve `save_session_draft()` ile taslak kaydeder. Tabloları okuyamazlar.
 * Okuma, dışa aktarma ve silme yalnızca araştırmacı şifresini her çağrıda doğrulayan `admin_*()` fonksiyonlarıyla yapılır. Şifre veri tabanında bcrypt özeti olarak saklanır.
 * Aynı **katılımcı + vaka + döngü** veri tabanında benzersizdir (`session_records_logical_key`); tekrar gönderimler yeni satır oluşturmaz, ilk kayıt korunur.
 
@@ -37,7 +37,10 @@ Uygulama GitHub Pages üzerinden statik olarak sunulur. Pages sunucu kodu çalı
 
 ## 💾 Veri Kalıcılığı
 
-* Tüm kayıtlar Supabase'deki `public.session_records` tablosunda tutulur. Verileri araştırmacı panelinden CSV/JSON olarak veya Supabase **Table Editor**'den doğrudan indirebilirsiniz.
+* **Mevcut kurulumlarda** yeni arayüzü yayınlamadan önce güncel `supabase/schema.sql` dosyasını Supabase SQL Editor içinde tekrar çalıştırın. Mevcut sonuçlar korunur. Onam metnindeki taslak saklama bilgisini araştırma protokolünüzle karşılaştırın.
+* Yarım kalan döngüleri Supabase Table Editor → `public.session_drafts` içinde görebilirsiniz. `answers` alanı yanıtları ve aşamayı, `updated_at` son kayıt zamanını gösterir. Taslaklar panel ve dışa aktarımlara katılmaz. Aynı katılımcı, vaka ve döngü için sonuç kaydedildiğinde taslaklar silinir. Çekilme taleplerinde katılımcı koduyla iki tabloyu da kontrol edin. Panelde tüm verileri sıfırlamak taslakları da siler.
+* Metin girişi yaklaşık bir saniye içinde, seçimler ve aşama geçişleri sırasında da otomatik gönderilir. Bağlantı geri geldiğinde açık sekme yeniden dener. Çevrimdışıyken sekmeyi kapatmak veya tarayıcının son isteği iptal etmesi durumunda son değişiklikler kaybolabilir.
+* Tamamlanan döngü kayıtları Supabase'deki `public.session_records` tablosunda tutulur. Verileri araştırmacı panelinden CSV/JSON olarak veya Supabase **Table Editor**'den doğrudan indirebilirsiniz.
 * Kayıt gönderilemezse (bağlantı kopması vb.) veri tarayıcıda yedek kuyruğa alınır; bağlantı geri geldiğinde veya sayfa yeniden açıldığında otomatik gönderilir.
 
 ---

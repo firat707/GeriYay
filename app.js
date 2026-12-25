@@ -509,6 +509,7 @@ let phase2StartTime = 0;
 let phaseDurations = { 1: 0, 2: 0, 3: 0, 4: 0 };
 let currentPreConfidence = 1;
 let currentMCE = 0;
+let rubricVersion = 2;
 let currentDynamicLoss = 8.5;
 let currentLearnerOutput = '';
 let currentUpdatedRule = '';
@@ -1089,6 +1090,7 @@ function saveCheckpoint(leaving = false, pendingBreak = null) {
             submittedAnswer: currentPhase >= 2 ? currentLearnerOutput : '',
             preConfidence: currentPhase >= 2 ? currentPreConfidence : confidenceRange.value,
             updatedRule: schemaNewInputEl ? schemaNewInputEl.value : '',
+            rubricVersion,
             dynamicLoss: currentDynamicLoss,
             mceScore: currentMCE,
             backpropErrorCount,
@@ -1180,6 +1182,7 @@ function initializeSessionRecovery(saved = null) {
         scenarioOrder = saved.scenarioOrder.slice();
     }
     sessionLogs = Array.isArray(saved.sessionLogs) ? dedupeRecords(saved.sessionLogs.slice()) : [];
+    rubricVersion = saved.rubricVersion === 2 ? 2 : 1;
     attemptId = saved.attemptId || generateAttemptId();
 
     inputPartId.value = participant.id;
@@ -1288,7 +1291,7 @@ const DB_COLUMNS = [
     'scenario_id', 'scenario_topic', 'epoch', 'time_phase1_sec', 'time_phase2_sec', 'time_phase3_sec',
     'time_phase4_sec', 'total_time_sec', 'pre_confidence', 'loss_score', 'mce_score', 'paas_effort',
     'epistemic_clarity', 'learner_output', 'root_layer', 'updated_schema_rule', 'qualitative_feedback',
-    'timestamp', 'post_confidence', 'dissonance_time_sec', 'backprop_errors', 'backprop_log',
+    'timestamp', 'post_confidence', 'dissonance_time_sec', 'backprop_errors', 'backprop_log', 'rubric_version',
     'bp_time_l3_sec', 'bp_time_l2_sec', 'bp_time_l1_sec', 'bp_time_l0_sec', 'survey_duration_sec',
     'server_timestamp', 'tab_switches', 'hidden_time_sec', 'device_type', 'scenario_order',
     'away_time_sec', 'wall_time_sec', 'transition_time_sec'
@@ -1343,7 +1346,9 @@ function recordFromRow(row) {
 async function fetchDatabaseRows() {
     const result = await adminRpc('admin_get_sessions');
     if (!result.ok) throw new Error(result.error);
-    return Array.isArray(result.data) ? result.data : [];
+    return Array.isArray(result.data) ? result.data.map(row => ({
+        ...row, rubric_version: String(row.backprop_log).includes('"RUBRIC_V2"') ? 2 : 1
+    })) : [];
 }
 
 async function updateStorageStatus() {
@@ -1623,6 +1628,62 @@ function loadScenarioEpoch(scenarioKey, epochIdx, resumeOpts = null) {
     saveCheckpoint();
 }
 
+// V2: Her satır bir döngü, sütunlar c1, c2, c3. Noktalama sınırlarını aşma.
+function rubricClauses(answer) {
+    return String(answer).normalize('NFC').toLocaleLowerCase('tr-TR')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i')
+        .split(/[.!?;\n]+|\b(?:ama|ancak|fakat|oysa)\b/)
+        .map(part => part.replace(/[^a-z0-9%]+/g, ' ').trim()).filter(Boolean);
+}
+
+const generalization = /\b(?:(?:gereginden fazla|asiri|fazla|haksiz|yanlis|hatali|gereksiz|yersiz|temelsiz|uygunsuz) genelleme|genellen(?:eme|memeli|mesi (?:yanlis|hatali|dogru degil))|genelle(?:me\w* |mek |yebil\w* )?(?:yapilama|yapmama|yanlis|hatali|dogru degil|mumkun degil|sakincali|olmaz)|genelleyeme|genelleme (?:hatasi|yapmak (?:dogru degil|yanlis)|yapilmasi (?:hatali|yanlis)|yapmamak gerek|yapilmamali)|(?:herkes|tum|butun|evren)\w*.{0,38}(?:temsil\w* (?:etme|edeme|degil)|icin gecerli degil|uygulanama|mal edileme)|temsil (?:etme[zdy]|edeme)|genel bir (?:kural|formul) (?:cikarilama|olama))/;
+const noCause = /\b(?:nedensel\w*|neden sonuc\w*|sebep sonuc\w*|(?:tek |asil )?(?:neden|sebep)\w*|tek basina|korelasyon\w*|iliski\w*).{0,48}\b(?:degil|olma(?:z|yabilir|digi|masi|mak)|anlamina gelme|kanitlama|gosterme|kurulama|aciklama|cikarilama|soyleneme|diyeme|yetersiz|garanti etme|gelme[zdy]|ifade etme|ispatlama|kesinlesme|yok|yanlis|hatali)|\b(?:nedensellik|neden sonuc) (?:kurmak|cikarmak) (?:dogru degil|hatali)/;
+const confound = /\b(?:(?:ucuncu|baska|diger|gizli|karistirici|dis) (?:bir )?(?:degisken|faktor|etken|neden|unsur)|karistirici etki)/;
+const alternative = /\b(?:motivasyon|motive|caliskan|azim|deneyim|tecrube|hirs|yetenek|stres|kaygi|uyku|calisma suresi)\w*.{0,45}\b(?:etkile|olabilir|etken|faktor|aciklayabilir|rol oyn|belirleyebilir|kaynaklanabilir|farkli)/;
+const compulsory = /\b(?:zorunlu\w*|herkes\w*|mecbur\w*|zorla\w*).{0,64}\b(?:vermeye|cikma|olmaya|olmaz|garanti etme|garanti degil|saglama|saglamaya|artirma|farkli|bekleneme|degisebilir|yaramaya|elde edileme)/;
+const bias = /\b(?:(?:ornekle[mn]\w*|secilim|secim|katilim|gonulluluk) (?:yanlili|tarafli|yanli\b)|(?:yanli|tarafli|temsili olmayan) (?:bir )?ornekle[mn]|ozel (?:bir )?grup)/;
+const leading = /\b(?:yonlendirici|yonlendir(?:ir|iyor|en|di|me var)|tarafli soru|soru\w* (?:yanli\b|tarafli|notr degil)|ovucu ifadel|(?:cevab|yanit)\w* etkile|telkin edici)/;
+const objective = /\b(?:gozlem|performans|sinav|nesnel|objektif|on son|on test|test|olcum)\w*.{0,45}(?:gerek|yapilmali|olculmeli|kullanilmali|degerlendirilmeli|ihtiyac|yok|eksik)/;
+const difference = /\b(?:memnuniyet|begeni|begenmek|begenme|algi|hoslanma|tatmin)\w*.{0,52}(?:ogren|basari|beceri|performans|liderlik|yeterlik)\w*.{0,40}(?:degil|gelme|olcme|kanitlama|gosterme|farkli|ayri|esitlene|yansitma)|\b(?:ogrenme|beceri)\w*.{0,32}(?:memnuniyet|begeni)\w*.{0,24}(?:olculeme|farkli|degil)/;
+const survivors = /\b(?:(?:hayatta kalma|sag kalma|sagkalim|hayatta kalan|secilim|secim|orneklem)\w* (?:yanlili|yanilgi|hatasi|sapma)|survivorship bias|survivor bias|yanli (?:bir )?orneklem sec)/;
+const successful = /\b(?:sadece|yalnizca|yalniz|sirf|tek basina) (?:\w+ ){0,3}(?:basarili|basaran|mezun|bitiren|tamamlayan|kazanan)\w*/;
+const missingGroup = /\b(?:basarisiz|tukenen|hastalanan|birakan|terk eden|iflas eden|batan|elenen|ayrilan|istifa eden|giden)\w*.{0,52}(?:gorulm|gorem|goruleme|gorunm|yok say|yok\b|dahil edilme|disari|dislan|eksik|unut|alinma|goz ardi|gozardi|incelenme|katilma|hesaba katilma|sorulma|ihmal|atlan|bilinm|bakilma|dikkate alinma)|\b(?:goz ardi edilen|dislanan|gorunmeyen|unutulan) (?:grup|basarisiz|birakan|ayrilan)/;
+const formula = /\b(?:formul|kural|recete|garanti)\w*.{0,25}(?:degil|olama|sayilama|cikarilama|verme|edileme|yok)|\b(?:basariyi|basari) garanti etme/;
+
+const misleadingZero = /(?:\b(?:sonuc|oran|sifir|tukenmislik)\w*|% ?0|yuzde 0).{0,45}(?:yaniltici|gercegi yansitma|guvenilir degil|gecersiz|dogru degil|soyleneme|anlamina gelme|olama|deneme|gercek degil|hatali)/;
+const rubricV2 = {
+    correlation: [
+        [[noCause], [confound, alternative], [/\b(?:ters (?:yon|nedensel|iliski)|tam tersi|not\w* dusuk\w*.{0,42}(?:yonel|kullan)|kisitla\w*.{0,40}(?:dayanama|yetme|dogru degil|yetersiz|cozum degil|gecersiz|yanlis|alinama))/]],
+        [[noCause], [confound, alternative], [/\b(?:uykusuzluk|sabahlat|sabahla|zorunlu|yorgunluk)\w*.{0,55}(?:zarar|olumsuz|dusur|azalt|yorabilir|ters tep|kotulestir)/]],
+        [[confound, alternative], [noCause], [compulsory]]
+    ],
+    sampling: [
+        [[bias, /\b(?:sadece|yalnizca) linkedin|linkedin\w*.{0,48}(?:temsil\w* degil|temsil etme|disla|tarafli|yanli\b)|kullanmayan\w*.{0,25}disar/], [generalization], [/\b(?:buyuk|buyukluk|sayi|fazla|1000|bin kisi|cok kisi|artir)\w*.{0,60}(?:duzeltme|giderme|kaldirma|yetme|yeterli degil|genelleme yapilama|genelleneme|engelleme|cozme|azaltma)/]],
+        [[bias, /\b(?:sadece|yalnizca) (?:hasta|klinig|sikayet)|(?:hasta|sikayet|klinig)\w*.{0,40}(?:secil|ozel|sinirli|yanli\b)/], [generalization], [/\b(?:kontrol|karsilastirma|plasebo)\w*.{0,35}(?:yok|eksik|olm|bulunma|gerek|yapilma|kurulma)/]],
+        [[bias, /\b(?:gonullu|istekli|hevesli|ilgili|aile destegi)\w*.{0,32}(?:olabilir|yuksek|secil|katil|farkli)|(?:sadece|yalnizca) gonullu/], [generalization], [compulsory]]
+    ],
+    question_bias: [
+        [[leading], [difference], [objective, /\b(?:kanit\w* (?:yetersiz|yeterli degil|yok)|kanitlama|ogrenme\w* olcme|sonuc cikarilama)/]],
+        [[leading], [difference], [objective]],
+        [[leading, /\b(?:sahte|yanlis|yapay) ikilem|korkut|iki secenege zorla/], [generalization, /\b(?:saatlerce|onay|izin)\w*.{0,48}(?:anlamina gelme|cikarilama|gosterme|sayilama|degil|deneme)/], [/\b(?:soru|anket|olcum|tasarim|secenek)\w*.{0,38}(?:gecersiz|hatali|bilimsel degil|tarafli|yanli\b|notr degil|yaniltici|guvenilir degil|eksik)|tek iyi secenek/]]
+    ],
+    survivorship: [
+        [[successful, missingGroup], [survivors], [generalization, formula]],
+        [[missingGroup, /\b(?:iflas eden|basarisiz olan|batan)\w*.{0,28}(?:daha fazla|daha cok|olabilir)/], [successful, survivors], [generalization, formula, noCause]],
+        [[missingGroup, /\b(?:ayrilmis|istifa etmis|birakmis) olabilir/], [survivors, /\b(?:sadece|yalnizca) (?:\w+ ){0,3}(?:kalan|calisan|devam eden)/], [misleadingZero]]
+    ]
+};
+
+function matchesCriterion(clauses, patterns) {
+    return clauses.some(clause => patterns.some(pattern => {
+        const match = pattern.exec(clause);
+        if (!match) return false;
+        const tail = clause.slice(match.index + match[0].length);
+        return !/^\w* (?:degil|yok|bulunma|soz konusu degil|yapilmamis|yapilmadi|olmadig|olamaz|olmam|mevcut degil)/.test(tail)
+            && !/^(?:yonlendirici|asiri genelleme|hayatta kalma yanliligi|secilim yanliligi|sahte ikilem)\w* (?:bir \w+ )?(?:yok|degil|soz konusu degil)/.test(match[0] + tail);
+    }));
+}
+
 function normalizeTurkishForMatch(text) {
     return String(text || '')
         .toLocaleLowerCase('tr-TR')
@@ -1631,18 +1692,20 @@ function normalizeTurkishForMatch(text) {
         .trim();
 }
 
-function evaluateRubricLoss(userText, criteriaList) {
+function evaluateRubricLoss(userText, criteriaList, rules = null) {
     if (!criteriaList || criteriaList.length === 0) {
         return { loss: 8.5, accuracy: 0.15, details: [] };
     }
 
+    const clauses = rules ? rubricClauses(userText) : null;
     const lowerText = normalizeTurkishForMatch(userText);
     let totalScore = 0;
     let details = [];
 
-    criteriaList.forEach(crit => {
+    criteriaList.forEach((crit, i) => {
         let matched = false;
-        if (crit.keywords && crit.keywords.length > 0) {
+        if (rules) matched = matchesCriterion(clauses, rules[i]);
+        else if (crit.keywords && crit.keywords.length > 0) {
             matched = crit.keywords.some(kw => lowerText.includes(normalizeTurkishForMatch(kw)));
         }
         
@@ -1803,7 +1866,8 @@ function showLossPhase() {
     lossUserOutputEl.textContent = currentLearnerOutput;
     lossGroundTruthEl.textContent = epochData.groundTruth;
     
-    const evalResult = evaluateRubricLoss(currentLearnerOutput, epochData.rubricCriteria);
+    const rules = rubricVersion === 2 ? rubricV2[currentScenarioKey][currentEpochIndex] : null;
+    const evalResult = evaluateRubricLoss(currentLearnerOutput, epochData.rubricCriteria, rules);
     currentDynamicLoss = evalResult.loss;
     
     rubricTableBody.innerHTML = '';
@@ -1815,7 +1879,7 @@ function showLossPhase() {
             <td>${(item.weight * 100).toFixed(0)}%</td>
             <td>
                 <span class="rubric-status-badge ${item.matched ? 'rubric-matched' : 'rubric-missing'}">
-                    ${item.matched ? '✓ Mevcut' : '✗ Eksik'}
+                    ${item.matched ? '✓ Eşleşti' : 'Eşleşmedi'}
                 </span>
             </td>
             <td><strong>${(item.earned * 10).toFixed(1)} / ${(item.weight * 10).toFixed(1)}</strong></td>
@@ -1823,7 +1887,7 @@ function showLossPhase() {
         rubricTableBody.appendChild(tr);
     });
 
-    rubricTotalAcc.textContent = `Doğruluk: %${(evalResult.accuracy * 100).toFixed(0)} | Kayıp: ${currentDynamicLoss}/10`;
+    rubricTotalAcc.textContent = `Rubrik uyumu: %${(evalResult.accuracy * 100).toFixed(0)} | Kayıp: ${currentDynamicLoss}/10`;
 
     const accuracyEquivalent = (evalResult.accuracy * 10).toFixed(1);
     currentMCE = Math.abs(currentPreConfidence - accuracyEquivalent).toFixed(1);
@@ -1912,6 +1976,7 @@ function bindAllEvents() {
         participant.department = inputDepartment.value.trim();
         participant.experience = inputPriorExp.value;
         scenarioOrder = order;
+        rubricVersion = 2;
         attemptId = pendingStart.attemptId;
         pendingStart = null;
         sessionActive = true;
@@ -2175,7 +2240,7 @@ function bindAllEvents() {
                 postConfidence: parseFloat(postConfidenceRange.value || 1),
                 dissonanceTimeSec: dissonanceTimeSec,
                 backpropErrors: backpropErrorCount,
-                backpropLog: JSON.stringify(backpropLog),
+                backpropLog: JSON.stringify(['RUBRIC_V' + rubricVersion, ...backpropLog]),
                 bpTimeL3: bpLayerTimes[3],
                 bpTimeL2: bpLayerTimes[2],
                 bpTimeL1: bpLayerTimes[1],

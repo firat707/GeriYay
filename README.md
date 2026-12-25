@@ -87,3 +87,11 @@ Araştırmacı panelinde **Katılımcı molaları** bölümünü açın. Mola ö
 Onam gönderildiğinde `start_study` kodu kontrol eder ve ilk başlangıcı aynı veritabanı işlemi içinde `study_breaks` tablosuna yazar. Baş ve son boşluklar ile büyük/küçük harf farkı yok sayılır. `study_breaks`, `session_drafts` veya `session_records` tablolarından birinde bulunan kodla yeniden başlanamaz. Daha önce sunucuya hiç ulaşmamış yerel kayıtlar bu kontrolde görünmez. Üç tablodan da silinen kodlar tekrar kullanılabilir.
 
 Kod bir giriş parolası değildir. Devam etmek için aynı tarayıcı profilinde “Kaldığım Yerden Devam Et” seçilir. Yeni oturum açmak için devam kaydını silmek eski kodu serbest bırakmaz. Kontrol kod başınadır, aynı kişinin başka bir kod kullanmasını engellemez.
+
+## Otomatik rubrik v2
+
+Yeni oturumlarda 12 döngünün her birinde üç ayrı ifade kuralı kullanılır. Türkçe harfler ve noktalama normalize edilir. Bazı olumsuz ifadeler ve sözcük birleşimleri bağlam içinde değerlendirilir. Otomatik eşleşme insan değerlendirmesiyle aynı kabul edilmemelidir. Ölçüt ağırlıkları, kayıp sınırları ve MCE hesabı korunmuştur.
+
+Önceki devam kayıtları v1 ile sürer. Yeni kayıtların backprop_log dizisindeki ilk öğe RUBRIC_V1 veya RUBRIC_V2 sürüm etiketidir. Bu öğeyi katman denemesi olarak saymayın. Sunucudan alınan ana CSV ve JSON çıktılarında rubric_version alanı bu etiketten türetilir. Etiketsiz eski kayıtlar v1 kabul edilir. Önceden gösterilen geri bildirim ve puanlar değiştirilmez. Analizlerde sürümleri ayırın ve ölçüm geçerliği için örnek yanıtları bağımsız uzman puanlarıyla karşılaştırın.
+
+Test komutu `node rubric.test.cjs`. Örnek yanıtların her üç ölçütü karşılaması, yanlış eşleşmeler, olumsuzluk ve eski puanlama uyumluluğu denetlenir.

@@ -1155,14 +1155,6 @@ function clearCheckpoint() {
     try { sessionStorage.removeItem(ACTIVE_SESSION_KEY); } catch (err) {}
 }
 
-function hasResumableProgress(saved) {
-    if (!saved) return false;
-    if (Array.isArray(saved.sessionLogs) && saved.sessionLogs.length > 0) return true;
-    if ((saved.epochIndex || 0) > 0) return true;
-    if ((saved.phase || 1) > 1) return true;
-    return String(saved.learnerOutput || '').trim().length >= 20;
-}
-
 function initializeSessionRecovery(saved = null) {
     let persisted;
     try { persisted = JSON.parse(localStorage.getItem(PAUSED_KEY)); } catch (err) {}
@@ -1177,7 +1169,7 @@ function initializeSessionRecovery(saved = null) {
         clearCheckpoint();
         return;
     }
-    if (!rememberProgress && !hasResumableProgress(saved)) {
+    if (!saved.participant?.id || !scenarios[saved.scenarioKey]) {
         clearCheckpoint();
         return;
     }
@@ -1220,7 +1212,7 @@ function applyResume() {
 }
 
 function discardResume() {
-    if (!confirm('Bu tarayıcıdaki devam kaydı silinecek. Yeni oturum başlatılsın mı?')) return;
+    if (!confirm('Devam kaydınız silinecek ve eski kodunuzla yeniden başlayamayacaksınız. Yeni bir kodla başlamak istiyor musunuz?')) return;
     document.getElementById('consent-card-main').classList.remove('hidden');
     clearCheckpoint();
     resumeState = null;
@@ -1879,25 +1871,54 @@ function bindAllEvents() {
     window.addEventListener('pagehide', () => saveCheckpoint(true));
     setInterval(() => { if (draftDirty && !surveySubmitted) saveCheckpoint(); }, 30000);
     // 1. Consent Form Submission & Decline
-    formConsent.addEventListener('submit', (e) => {
+    const startButton = formConsent.querySelector('[type="submit"]');
+    const codeMessage = document.getElementById('participant-code-message');
+    let pendingStart = null;
+    inputPartId.addEventListener('input', () => { codeMessage.textContent = ''; });
+    formConsent.addEventListener('submit', async (e) => {
         e.preventDefault();
-        if (resumeState) return;
-        participant.id = inputPartId.value.trim().toUpperCase() || generateParticipantId();
+        if (resumeState || sessionActive || startButton.disabled) return;
+        const code = inputPartId.value.trim().toUpperCase();
+        inputPartId.value = code;
+        if (!code || code.length > 128) {
+            codeMessage.textContent = 'Lütfen geçerli bir katılımcı kodu girin.';
+            inputPartId.focus();
+            return;
+        }
+        const order = buildBalancedOrder(code);
+        const first = scenarios[order[0]];
+        // Yanıt kaybolduğunda aynı isteği tekrar göndermek ikinci oturum oluşturmaz.
+        if (pendingStart?.participantId !== code) {
+            pendingStart = { id: crypto.randomUUID(), participantId: code, attemptId: generateAttemptId(),
+                scenarioId: first.id, epoch: first.epochs[0].epoch || 1, phase: 1, startedAt: Date.now() };
+        }
+        const startedAtActive = activeNow();
+        const controls = Array.from(formConsent.elements).filter(el => !el.disabled);
+        controls.forEach(el => { el.disabled = true; });
+        codeMessage.textContent = 'Katılımcı kodu kontrol ediliyor…';
+        const result = await callRpc('start_study', { p: pendingStart }, 15000);
+        controls.forEach(el => { el.disabled = false; });
+        if (!result.ok || result.data?.status !== 'started') {
+            codeMessage.textContent = result.data?.status === 'used'
+                ? 'Bu kod daha önce kullanıldı. Kayıtlı oturumunuza aynı tarayıcıda “Kaldığım Yerden Devam Et” ile dönebilirsiniz. Yeni çalışma için kullanılmamış bir kod gerekir.'
+                : 'Kod doğrulanamadı. Bağlantınızı kontrol edip tekrar deneyin. Sorun sürerse araştırmacıya ulaşın.';
+            inputPartId.focus();
+            inputPartId.select();
+            return;
+        }
+        codeMessage.textContent = '';
+        participant.id = code;
         participant.level = inputEduLevel.value;
         participant.department = inputDepartment.value.trim();
         participant.experience = inputPriorExp.value;
-        inputPartId.value = participant.id;
-
-        scenarioOrder = buildBalancedOrder(participant.id);
-        attemptId = generateAttemptId();
+        scenarioOrder = order;
+        attemptId = pendingStart.attemptId;
+        pendingStart = null;
         sessionActive = true;
         markInteraction(true);
         resumeBanner.classList.add('hidden');
-
-        // Onam formunu okuma süresi ilk döngünün geçiş süresi olarak toplam süreye eklenir.
-        pendingTransitionSec = Math.max(0, (activeNow() - transitionStartedAtActive) / 1000);
+        pendingTransitionSec = Math.max(0, (startedAtActive - transitionStartedAtActive) / 1000);
         loadScenarioEpoch(scenarioOrder[0], 0);
-        sendBreak(newBreakEvent('start'));
         switchView('study');
     });
 

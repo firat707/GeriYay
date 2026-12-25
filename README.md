@@ -79,3 +79,11 @@ Araştırmacı panelinde **Katılımcı molaları** bölümünü açın. Mola ö
 * `took_break` ara verenlerde 1, izlenen ama ara vermeyenlerde 0 olur. Önceki sürümden izlenmeyen katılımcılar eksik veri sayılmalıdır.
 * `break_count` tüm kaydedilmiş molaları, `resume_count` eşleşen dönüşleri, `open_count` dönüş kaydı olmayanları sayar. Sayfa yenileme, odak kaybı ve sekme değiştirme dahil değildir.
 * `total_break_sec` yalnızca tamamlanmış molaları toplar. Açık molaların süresi JSON'da null olur. Süreler cihaz saatine dayanır. Saat değişikliği ölçümü etkileyebilir. Çevrimdışı olaylar aynı tarayıcıda yeniden denenir. Tarayıcı verileri silinirse gönderilmemiş olaylar kaybolabilir.
+
+## Tek kullanımlık katılımcı kodları
+
+Önce güncel `supabase/schema.sql` dosyasını SQL Editor'da çalıştırın, ardından yeni arayüzü yayınlayın. Eski sürümün açık kaldığı sekmelerin yenilenmesi gerekir. Yeni başlangıçlar için internet bağlantısı zorunludur.
+
+Onam gönderildiğinde `start_study` kodu kontrol eder ve ilk başlangıcı aynı veritabanı işlemi içinde `study_breaks` tablosuna yazar. Baş ve son boşluklar ile büyük/küçük harf farkı yok sayılır. `study_breaks`, `session_drafts` veya `session_records` tablolarından birinde bulunan kodla yeniden başlanamaz. Daha önce sunucuya hiç ulaşmamış yerel kayıtlar bu kontrolde görünmez. Üç tablodan da silinen kodlar tekrar kullanılabilir.
+
+Kod bir giriş parolası değildir. Devam etmek için aynı tarayıcı profilinde “Kaldığım Yerden Devam Et” seçilir. Yeni oturum açmak için devam kaydını silmek eski kodu serbest bırakmaz. Kontrol kod başınadır, aynı kişinin başka bir kod kullanmasını engellemez.

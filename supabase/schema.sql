@@ -260,7 +260,26 @@ revoke all on public.study_breaks from public, anon, authenticated;
 
 create or replace function public.record_study_break(p jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+    v_code text := upper(btrim(p->>'participantId'));
 begin
+    if p->>'kind' = 'start' then
+        if v_code is null or char_length(v_code) not between 1 and 128 then
+            raise exception 'Geçersiz katılımcı kodu';
+        end if;
+        -- Aynı kodla eşzamanlı başvuruları tek işlem içinde sırala.
+        perform pg_advisory_xact_lock(707, hashtext(v_code));
+        if exists (select from public.study_breaks where event_id=(p->>'id')::uuid
+                   and participant_id=v_code and kind='start' and attempt_id=p->>'attemptId') then
+            return jsonb_build_object('status','started');
+        end if;
+        if exists (select from public.study_breaks where upper(btrim(participant_id))=v_code)
+           or exists (select from public.session_drafts where upper(btrim(participant_id))=v_code)
+           or exists (select from public.session_records where upper(btrim(participant_id))=v_code) then
+            return jsonb_build_object('status','used');
+        end if;
+        p := jsonb_set(p, '{participantId}', to_jsonb(v_code));
+    end if;
     insert into public.study_breaks as b
         (event_id, participant_id, attempt_id, kind, scenario_id, epoch, phase, started_at, resumed_at)
     values ((p->>'id')::uuid, left(nullif(trim(p->>'participantId'),''),128),
@@ -272,9 +291,21 @@ begin
     where b.resumed_at is null and excluded.resumed_at is not null
       and b.participant_id = excluded.participant_id and b.attempt_id = excluded.attempt_id
       and b.started_at = excluded.started_at and b.kind = 'pause';
+    if p->>'kind' = 'start' then
+        if not found then raise exception 'Geçersiz başlangıç kimliği'; end if;
+        return jsonb_build_object('status','started');
+    end if;
     return jsonb_build_object('status','success');
 end;
 $$;
+
+-- Yeni arayüz, güncellenmemiş bir veritabanında yanlışlıkla kod ayırmasın.
+create or replace function public.start_study(p jsonb)
+returns jsonb language sql security definer set search_path = '' as $$
+    select public.record_study_break(p || '{"kind":"start"}'::jsonb)
+$$;
+revoke all on function public.start_study(jsonb) from public;
+grant execute on function public.start_study(jsonb) to anon, authenticated;
 
 create or replace function public.admin_get_breaks(p_password text)
 returns jsonb language plpgsql security definer set search_path = '' as $$

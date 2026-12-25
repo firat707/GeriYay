@@ -63,8 +63,9 @@
                     <div class="form-grid-2col">
                         <div class="field-group">
                             <label for="input-part-id">Anonim Katılımcı Kodu:</label>
-                            <input type="text" id="input-part-id" placeholder="OGR-XXXXXX" required>
-                            <small>Otomatik üretilen anonim kodu kullanabilir veya hocanızın verdiği kodu yazabilirsiniz. Lütfen bu kodu not alınız.</small>
+                            <input type="text" id="input-part-id" maxlength="128" aria-describedby="participant-code-message" placeholder="OGR-XXXXXX" required>
+                            <small>Otomatik üretilen anonim kodu kullanabilir veya hocanızın verdiği kodu yazabilirsiniz. Her kodla yalnızca bir kez başlanabilir. Lütfen kodunuzu not alınız.</small>
+                            <small role="status" id="participant-code-message" style="color:#9f2727;font-weight:600"></small>
                         </div>
                         <div class="field-group">
                             <label for="input-edu-level">Lisansüstü Düzeyiniz:</label>
@@ -643,6 +644,6 @@
     </div>
 
     <script src="config.js?v=5.0"></script>
-    <script src="app.js?v=5.3"></script>
+    <script src="app.js?v=5.4"></script>
 </body>
 </html>
